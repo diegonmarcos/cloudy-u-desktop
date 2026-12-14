@@ -5139,10 +5139,64 @@
   "deniedMcpServers": [
     {
       "serverName": "github"
+    },
+    {
+      "serverName": "cloudy-c3-mcp"
+    },
+    {
+      "serverName": "cloud-infra-mcp"
+    },
+    {
+      "serverName": "c3-infra-mcp"
+    },
+    {
+      "serverName": "cloudy-android-mcp"
+    },
+    {
+      "serverName": "cloud-superapp-mcp"
+    },
+    {
+      "serverName": "cloudy-apps-communication-mcp"
+    },
+    {
+      "serverName": "cloud-mail-mcp"
+    },
+    {
+      "serverName": "cloud-mattermost-mcp"
+    },
+    {
+      "serverName": "cloudy-apps-drive-mcp"
+    },
+    {
+      "serverName": "cloud-drive-mcp"
+    },
+    {
+      "serverName": "cloud-vault-mcp"
+    },
+    {
+      "serverName": "cloudy-cgc-pub-mcp"
+    },
+    {
+      "serverName": "cloud-cgc-pub-mcp"
+    },
+    {
+      "serverName": "cloud-me-cgc-pvt-mcp"
+    },
+    {
+      "serverName": "cloud-cgc-pvt-mcp"
+    },
+    {
+      "serverName": "google-workspace-mcp"
+    },
+    {
+      "serverName": "google-personal-mcp"
+    },
+    {
+      "serverName": "cloud-services-mcp"
     }
   ],
-  "_deniedMcpServers_doc": "2026-10-23 owner decision: the GitHub MCP (~60 tools, ~28k tokens per session/agent) is redundant; use gh CLI (proxy-authenticated) and cloud-infra-mcp devops_workflows_gha_*. permissions.allow no longer lists mcp__github.",
-  "_hooks_doc": "c3-infra guard hooks (cloud-marketplace/c3-infra/hooks). Cloud sessions do not install plugins, so deploy-dotfiles copies the scripts to <repo>/.claude/hooks/c3 and this block wires them. Declared ONCE: the retired sync-to-repo.sh appended a fresh copy on every run. StopFailure(rate_limit) -> ai-usage-post.sh (#1151): cloud sessions run no statusLine and no hook input carries rate_limits, so the only usage fact a cloud session can publish to cloudy-c3-api (old c3-infra-api) is that it was rate limited; the percentages come from the statusLine path (claude-ai-usage-post.sh via statusline-assets). It reads C3_AI_USAGE_TOKEN (or mints from the AUTHELIA_* client credentials the cloud environment injects) and is a no-op without a token.",
+  "_deniedMcpServers_doc": "2026-10-23 owner decision: the GitHub MCP (~60 tools, ~28k tokens per session/agent) is redundant; use gh CLI (proxy-authenticated) and cloud-infra-mcp devops_workflows_gha_*. permissions.allow no longer lists mcp__github. #2110 (owner order 2026-12-14): every fleet MCP backend (mcp-policy.json router.backends) is denied too; agents load only the router cloudy-all-mcp and reach every backend through its search_tools / describe_tool / call_tool. Ops reach a backend directly over HTTP at https://c3-pvt.diegonmarcos.com/<name>/mcp (the c3-bot relay hook does exactly that and is unaffected).",
+  "_hooks_doc": "c3-infra guard hooks (cloud-marketplace/c3-infra/hooks). Cloud sessions do not install plugins, so deploy-dotfiles copies the scripts to <repo>/.claude/hooks/c3 and this block wires them. Declared ONCE: the retired sync-to-repo.sh appended a fresh copy on every run. SessionStart memory-session-start.sh and Stop memory-stop-push.sh (#2098): the Agents Memory read path (local checkout index, else am-api mesh then c3-pvt with the fleet bearer; loud when unreachable) and the memory repo auto-push (refuses deleted or blanked entries, a hand-edited index and lint errors). StopFailure(rate_limit) -> ai-usage-post.sh (#1151): cloud sessions run no statusLine and no hook input carries rate_limits, so the only usage fact a cloud session can publish to cloudy-c3-api (old c3-infra-api) is that it was rate limited; the percentages come from the statusLine path (claude-ai-usage-post.sh via statusline-assets). It reads C3_AI_USAGE_TOKEN (or mints from the AUTHELIA_* client credentials the cloud environment injects) and is a no-op without a token.",
   "hooks": {
     "PreToolUse": [
       {
@@ -5215,6 +5269,11 @@
             "type": "command",
             "command": "\"$CLAUDE_PROJECT_DIR/.claude/hooks/c3\"/relay-inbox.sh",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR/.claude/hooks/c3\"/memory-session-start.sh",
+            "timeout": 25
           }
         ]
       }
@@ -5225,6 +5284,11 @@
           {
             "type": "command",
             "command": "\"$CLAUDE_PROJECT_DIR/.claude/hooks/c3\"/backlog-stop-push.sh",
+            "timeout": 90
+          },
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR/.claude/hooks/c3\"/memory-stop-push.sh",
             "timeout": 90
           }
         ]
@@ -5266,7 +5330,7 @@
       }
     ]
   },
-  "_relay_inbox_doc": "SessionStart -> relay-inbox.sh (#1795): every session gets the c3-bot Telegram relay inbox. Mesh host: lease claim + poll + routed owner messages as additionalContext; cloud container: an instruction to arm one self re-arming 10-minute send_later check through cloud-infra-mcp. Always exit 0, under 5 s, silent when nothing is new. Routing rules: skill c3-infra rules/relay-inbox.md.",
+  "_relay_inbox_doc": "SessionStart -> relay-inbox.sh (#1795): every session gets the c3-bot Telegram relay inbox. Mesh host: lease claim + poll + routed owner messages as additionalContext; cloud container: an instruction to arm one self re-arming 10-minute send_later check through cloud-infra-mcp. Always exit 0, under 5 s, silent when nothing is new. #2065 instant push: on a mesh host with a token, and on a cloud container with C3BOT_RELAY_READ_TOKEN + a fleet bearer whose public route answers, it prints the instruction to arm ONE Monitor running relay-inbox.sh watch (long-poll, one line per routed owner message); the send_later check stays only as the fallback, never both. Routing rules: skill c3-infra rules/relay-inbox.md.",
   "_jev_hooks_doc": "PermissionRequest + UserPromptSubmit -> jev-gate (restored: the 2026-10-29 mirror regeneration silently dropped them from cloudy-u-desktop, whose test-claude-jev-hooks.sh pins them). 2026-10-20 (#883 D1, Jev wave 2): the decision-model gate on the desktop Claude Code, the SAME jev-gate the agent containers run (cloud-u-containers/_shared/jev-gate; the binary is the nix package the Home-Manager flake installs). PermissionRequest: a confident 'safe and reversible' answers allow for Bash/Edit/Write; anything else prints nothing, so the normal prompt happens exactly as without the gate. It NEVER denies (gating-by-allow only); deny and ask rules are evaluated by Claude Code regardless of a hook's allow, and the gate's own static never_auto_approve list runs before Jev. UserPromptSubmit: Jev may route a prompt to a code-graph lookup whose size-capped result is injected as context. In a clone without the nix binary (CI, a container, the web) the guard below exits 0 with no output: no opinion, today's behaviour. With no OPENROUTER_API_KEY in the environment the gate itself is a no-op. Timeouts are above the gate's own 6 s call so it always answers for itself.",
   "_enabledPlugins_doc": "c3-infra lives in cloud-marketplace (this SoT). Skill and agents are also copied into <repo>/.claude/ by deploy-dotfiles, which is what cloud sessions load.",
   "enabledPlugins": {
