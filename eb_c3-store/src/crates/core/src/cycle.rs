@@ -252,7 +252,7 @@ pub fn build_report(cfg: &Config, sys: &dyn Sys, items: Vec<ItemReport>, cycle: 
     Report { schema: 1, host: cfg.host.clone(), arch: cfg.arch.clone(), daemon_version: env!("CARGO_PKG_VERSION").into(), generated_at: sys.now(),
         poll_interval_s: cfg.poll_interval_s, cycle, items, events,
         generations: vec![],
-        config: Some(serde_json::json!({"poll_interval_s": cfg.poll_interval_s, "command_poll_s": cfg.command_poll_s, "predownload": cfg.predownload, "max_download_mb": cfg.max_download_mb, "min_free_gb": cfg.min_free_gb, "items_declared": cfg.items.len()})),
+        config: Some(serde_json::json!({"poll_interval_s": cfg.poll_interval_s, "command_poll_s": cfg.command_poll_s, "predownload": cfg.predownload, "max_download_mb": cfg.max_download_mb, "min_free_gb": cfg.min_free_gb, "install_policy": cfg.install_policy, "items_declared": cfg.items.len()})),
         health: Health { rss_kb: None, uptime_s: 0, cycle_ms, requests: 0, etag_hits: 0, log_tail: vec![] } }
 }
 

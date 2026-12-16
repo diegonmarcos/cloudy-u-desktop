@@ -8,6 +8,7 @@ fn d_sock() -> String { "/var/run/docker.sock".into() }
 fn d_cap() -> u64 { 300 }
 fn d_free() -> u64 { 12 }
 fn d_disk() -> String { "/".into() }
+fn d_manual() -> String { "manual".into() }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Config {
@@ -33,6 +34,10 @@ pub struct Config {
     pub min_free_gb: u64,
     #[serde(default = "d_disk")]
     pub disk_path: String,
+    /// manual (default) | auto-when-gates-pass. Phase 1 only reports the declared policy; the daemon never installs.
+    /// The auto path will plug in behind the same gates as CI deploys (disk headroom, consent, provenance, newest-wins lane) and audit.
+    #[serde(default = "d_manual")]
+    pub install_policy: String,
     #[serde(default)]
     pub github_token_file: Option<String>,
     #[serde(default)]
@@ -229,5 +234,6 @@ mod tests {
         assert!(!c.predownload && c.items.is_empty() && c.hm.is_none());
         assert_eq!(c.docker_socket, "/var/run/docker.sock");
         assert_eq!(c.disk_path, "/");
+        assert_eq!(c.install_policy, "manual");
     }
 }
