@@ -112,6 +112,7 @@ impl<'a> Registry<'a> {
             h.push(("Authorization".to_string(), format!("Basic {}", b64_encode(format!("{}:{}", u, p).as_bytes()))));
         }
         let r = self.call("GET", &url, &h)?;
+        if r.status == 401 || r.status == 403 { return Err(format!("registry token endpoint refused ({}): private image and no declared token path ({} auths in docker config)", r.status, if h.is_empty() { "no" } else { "with" })); }
         if r.status != 200 { return Err(format!("token endpoint {}", r.status)); }
         let v: Value = serde_json::from_slice(&r.body).map_err(|e| format!("token json: {}", e))?;
         v.get("token").or_else(|| v.get("access_token")).and_then(Value::as_str).map(String::from).ok_or_else(|| "no token in response".to_string())
@@ -192,13 +193,48 @@ impl RateGuard {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Release { pub tag: String, pub published_at: String }
 
+/// Releases from the public `releases.atom` feed (no API quota, no token): (tag, updated) per entry.
+pub fn parse_atom(repo: &str, xml: &str) -> Vec<Release> {
+    let marker = format!("https://github.com/{}/releases/tag/", repo);
+    let mut out = vec![];
+    for entry in xml.split("<entry>").skip(1) {
+        let entry = entry.split("</entry>").next().unwrap_or("");
+        let tag = entry.split(marker.as_str()).nth(1).and_then(|r| r.split('"').next()).map(|t| t.to_string());
+        let upd = entry.split("<updated>").nth(1).and_then(|r| r.split("</updated>").next()).map(|t| t.trim().to_string());
+        if let (Some(tag), Some(upd)) = (tag, upd) { out.push(Release { tag, published_at: upd }); }
+    }
+    out
+}
+
+/// Newest release with `prefix` from the atom feed, looking at up to 3 pages. Returns (release, etag_hit of the last page read).
+pub fn latest_release_atom(http: &dyn Http, repo: &str, prefix: &str, cache: &mut dyn Cache, now: u64) -> Result<(Release, bool), String> {
+    let mut hit = false;
+    for page in 1..=3u32 {
+        let key = format!("atom:{}:{}", repo, page);
+        let cached = cache.get(&key);
+        let mut h = vec![("User-Agent".to_string(), "c3-stored".to_string())];
+        if let Some(e) = cached.as_ref().and_then(|c| c.etag.clone()) { h.push(("If-None-Match".into(), e)); }
+        let r = http.request("GET", &format!("https://github.com/{}/releases.atom?page={}", repo, page), &h, None, 30)?;
+        let body = match r.status {
+            304 => { hit = true; cached.map(|c| c.value).ok_or("304 without cache")? }
+            200 => { let b = r.text(); cache.put(&key, CacheEntry { etag: r.header("etag").map(String::from), value: b.clone(), at: now }); b }
+            s => return Err(format!("releases feed answered {}", s)),
+        };
+        let found = parse_atom(repo, &body).into_iter().filter(|x| x.tag.starts_with(prefix)).max_by(|a, b| a.published_at.cmp(&b.published_at));
+        if let Some(rel) = found { return Ok((rel, hit)); }
+    }
+    Err(format!("no release with tag prefix {:?} in the first 3 feed pages", prefix))
+}
+
 /// Newest non-draft release whose tag starts with `prefix`. Returns (release, etag_hit).
 pub fn latest_release(http: &dyn Http, repo: &str, prefix: &str, cache: &mut dyn Cache, rate: &mut RateGuard, now: u64, token: Option<&str>) -> Result<(Release, bool), String> {
     let key = format!("releases:{}", repo);
     let cached = cache.get(&key);
     let body: String;
     let mut hit = false;
-    if !rate.allow(now) {
+    if !rate.allow(now) && cached.is_none() {
+        return latest_release_atom(http, repo, prefix, cache, now);
+    } else if !rate.allow(now) {
         body = cached.map(|c| c.value).ok_or_else(|| "github rate budget exhausted and nothing cached".to_string())?;
         hit = true;
     } else {
@@ -210,7 +246,7 @@ pub fn latest_release(http: &dyn Http, repo: &str, prefix: &str, cache: &mut dyn
         match r.status {
             304 => { body = cached.map(|c| c.value).ok_or("304 without cache")?; hit = true; }
             200 => { body = r.text(); cache.put(&key, CacheEntry { etag: r.header("etag").map(String::from), value: body.clone(), at: now }); }
-            403 | 429 => return Err("github rate limited".into()),
+            403 | 429 => return latest_release_atom(http, repo, prefix, cache, now),
             s => return Err(format!("github answered {}", s)),
         }
     }
@@ -339,6 +375,19 @@ pub mod tests {
     }
 
     #[test]
+    fn private_image_token_refusal_is_explained() {
+        let http = Fake { log: RefCell::new(vec![]), script: vec![("GET".into(), "ghcr.io/token".into(), resp(403, &[], "denied"))] };
+        let mut reg = Registry::new(&http, HashMap::new());
+        let e = reg.token_for(&ImageRef::parse("ghcr.io/o/a").unwrap(), r#"Bearer realm="https://ghcr.io/token",service="ghcr.io""#).unwrap_err();
+        assert!(e.contains("private image") && e.contains("no auths"), "{}", e);
+        let mut creds = HashMap::new();
+        creds.insert("ghcr.io".to_string(), ("u".to_string(), "p".to_string()));
+        let mut reg2 = Registry::new(&http, creds);
+        assert!(reg2.token_for(&ImageRef::parse("ghcr.io/o/a").unwrap(), r#"Bearer realm="https://ghcr.io/token""#).unwrap_err().contains("with auths"));
+        assert!(http.log.borrow()[1].2.iter().any(|(k, v)| k == "Authorization" && v.starts_with("Basic ")));
+    }
+
+    #[test]
     fn pull_size_walks_index_to_platform_manifest() {
         let idx = format!(r#"{{"manifests":[{{"digest":"{}","platform":{{"os":"linux","architecture":"arm64"}}}}]}}"#, D2);
         let http = Fake { log: RefCell::new(vec![]), script: vec![
@@ -371,6 +420,21 @@ pub mod tests {
         let (r, hit) = latest_release(&http, "o/r", "c3-store-v", &mut cache, &mut rate, 10, None).unwrap();
         assert_eq!((r.tag.as_str(), hit), ("c3-store-v2", false));
         assert!(latest_release(&http, "o/r", "nomatch", &mut cache, &mut rate, 10, None).is_err());
+        // rate limited by the API: the public atom feed answers without a token
+        let atom = r#"<feed><entry><id>x</id><updated>2026-03-01T00:00:00Z</updated><link rel="alternate" type="text/html" href="https://github.com/o/r/releases/tag/c3-store-v9"/></entry><entry><updated>2026-02-01T00:00:00Z</updated><link href="https://github.com/o/r/releases/tag/other-1"/></entry></feed>"#;
+        assert_eq!(parse_atom("o/r", atom), vec![Release { tag: "c3-store-v9".into(), published_at: "2026-03-01T00:00:00Z".into() }, Release { tag: "other-1".into(), published_at: "2026-02-01T00:00:00Z".into() }]);
+        let limited = Fake { log: RefCell::new(vec![]), script: vec![("GET".into(), "api.github.com".into(), resp(403, &[], "rate")), ("GET".into(), "releases.atom".into(), resp(200, &[("etag", "W/\"a\"")], atom))] };
+        let mut c2 = MemCache::default();
+        let (rel, _) = latest_release(&limited, "o/r", "c3-store-v", &mut c2, &mut RateGuard::default(), 5, None).unwrap();
+        assert_eq!(rel.tag, "c3-store-v9");
+        assert!(latest_release(&limited, "o/r", "zzz", &mut c2, &mut RateGuard::default(), 5, None).is_err());
+        let atom304 = Fake { log: RefCell::new(vec![]), script: vec![("GET".into(), "releases.atom".into(), resp(304, &[], ""))] };
+        let (rel2, hit2) = latest_release_atom(&atom304, "o/r", "c3-store-v", &mut c2, 6).unwrap();
+        assert_eq!((rel2.tag.as_str(), hit2), ("c3-store-v9", true));
+        assert!(atom304.log.borrow()[0].2.iter().any(|(k, v)| k == "If-None-Match" && v == "W/\"a\""));
+        let mut rate0 = RateGuard { remaining: Some(0), reset: Some(10_000) };
+        let (rel3, _) = latest_release(&limited, "o/r", "c3-store-v", &mut MemCache::default(), &mut rate0, 7, None).unwrap();
+        assert_eq!(rel3.tag, "c3-store-v9");
         // exhausted budget serves the cache and makes no request
         rate.remaining = Some(0); rate.reset = Some(99999);
         let n = http.log.borrow().len();
