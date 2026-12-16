@@ -45,6 +45,16 @@ impl Sys for RealSys {
     }
 }
 
+/// Throttle: emit when nothing was emitted yet or the last emit is at least `every` ago.
+pub fn should_emit(since_last: Option<Duration>, every: Duration) -> bool {
+    match since_last { None => true, Some(d) => d >= every }
+}
+
+/// A pull may run until `max` has passed.
+pub fn within_deadline(elapsed: Duration, max: Duration) -> bool {
+    elapsed < max
+}
+
 /// `df -Pk` output -> available bytes.
 pub fn parse_df(out: &str) -> Option<u64> {
     let line = out.lines().nth(1)?;
@@ -132,21 +142,21 @@ impl<'a> Engine<'a> {
                     Ok(()) => {
                         let auth = self.creds.get(&img.registry).cloned();
                         let mut pp = PullProgress::default();
-                        let mut last = Instant::now() - Duration::from_secs(60);
+                        let mut last: Option<Instant> = None;
                         it.download.state = "running".into();
                         it.download.bytes_total = size.unwrap_or(0);
                         prog(&it);
                         let started = Instant::now();
                         let res = self.docker.pull(&img.name(), &latest, auth, &mut |l| {
                             pp.feed(l);
-                            if last.elapsed() >= Duration::from_secs(5) {
-                                last = Instant::now();
+                            if should_emit(last.map(|l| l.elapsed()), Duration::from_secs(5)) {
+                                last = Some(Instant::now());
                                 let mut p = it.clone();
                                 let (c, t) = pp.bytes();
                                 p.download.bytes_done = c; p.download.bytes_total = t.max(p.download.bytes_total); p.download.percent = pp.percent();
                                 prog(&p);
                             }
-                            started.elapsed() < Duration::from_secs(1800)
+                            within_deadline(started.elapsed(), Duration::from_secs(1800))
                         });
                         let (c, t) = pp.bytes();
                         it.download.bytes_done = c;
@@ -389,6 +399,166 @@ mod tests {
         assert!(download_gate(&c, false, Some(MB), Some(12 * GB + MB)).is_ok());
         assert!(download_gate(&cfg(false), false, Some(MB), Some(50 * GB)).is_err());
         assert!(download_gate(&cfg(false), true, Some(MB), Some(50 * GB)).is_ok());
+    }
+
+    #[test]
+    fn throttle_and_deadline_boundaries() {
+        let five = Duration::from_secs(5);
+        assert!(should_emit(None, five));
+        assert!(!should_emit(Some(Duration::from_millis(4999)), five));
+        assert!(should_emit(Some(five), five));
+        assert!(within_deadline(Duration::from_secs(1799), Duration::from_secs(1800)));
+        assert!(!within_deadline(Duration::from_secs(1800), Duration::from_secs(1800)));
+    }
+
+    #[test]
+    fn gate_uses_binary_units() {
+        let c = cfg(true);
+        assert!(download_gate(&c, false, Some(300 * 1024 * 1024), Some(100 * 1024 * 1024 * 1024)).is_ok());
+        assert!(download_gate(&c, false, Some(300 * 1024 * 1024 + 1), Some(100 * 1024 * 1024 * 1024)).is_err());
+        assert!(download_gate(&c, false, Some(1024), Some(12 * 1024 * 1024 * 1024 + 1024)).is_ok());
+        assert!(download_gate(&c, false, Some(1024), Some(12 * 1024 * 1024 * 1024 + 1023)).is_err());
+    }
+
+    #[test]
+    fn absent_container_is_unknown_and_never_pulls() {
+        let http = net(NEW);
+        let dk = FakeDocker { running: None, local_new: RefCell::new(false), pulls: RefCell::new(vec![]), pull_ok: true };
+        let sys = FakeSys { free: Some(50 * GB), files: HashMap::new() };
+        let mut cache = MemCache::default();
+        let c = cfg(true);
+        let mut e = Engine { cfg: &c, http: &http, docker: &dk, sys: &sys, cache: &mut cache, rate: RateGuard::default(), creds: HashMap::new() };
+        let it = e.eval_image("a", "a", "container", "ghcr.io/o/a:latest", RunningRef::Container("a".into()), true, &mut |_| {});
+        assert_eq!((it.state, it.running.clone()), (State::Unknown, None));
+        assert!(dk.pulls.borrow().is_empty());
+        assert_eq!(it.download.size_bytes, None);
+        assert_eq!(it.download.state, "none");
+        assert_eq!(e.blank("i", "n", "k", None).fetch.state, "none");
+        assert_eq!(e.blank("i", "n", "k", None).download.state, "none");
+    }
+
+    #[test]
+    fn newest_build_already_on_disk_is_ready_without_pulling() {
+        let http = net(NEW);
+        let dk = FakeDocker { running: Some(OLD.into()), local_new: RefCell::new(true), pulls: RefCell::new(vec![]), pull_ok: true };
+        let sys = FakeSys { free: Some(50 * GB), files: HashMap::new() };
+        let mut cache = MemCache::default();
+        let c = cfg(true);
+        let mut e = Engine { cfg: &c, http: &http, docker: &dk, sys: &sys, cache: &mut cache, rate: RateGuard::default(), creds: HashMap::new() };
+        let it = e.eval_image("a", "a", "container", "ghcr.io/o/a:latest", RunningRef::Container("a".into()), false, &mut |_| {});
+        assert_eq!(it.state, State::Ready);
+        assert!(dk.pulls.borrow().is_empty());
+        assert_eq!((it.download.state.as_str(), it.download.percent), ("done", 100));
+        assert!(it.install_ready);
+    }
+
+    #[test]
+    fn invalid_image_ref_is_an_error_item() {
+        let http = net(NEW);
+        let dk = FakeDocker { running: None, local_new: RefCell::new(false), pulls: RefCell::new(vec![]), pull_ok: true };
+        let sys = FakeSys { free: None, files: HashMap::new() };
+        let mut cache = MemCache::default();
+        let c = cfg(false);
+        let mut e = Engine { cfg: &c, http: &http, docker: &dk, sys: &sys, cache: &mut cache, rate: RateGuard::default(), creds: HashMap::new() };
+        let it = e.eval_image("a", "a", "container", "bad ref", RunningRef::Container("a".into()), false, &mut |_| {});
+        assert_eq!((it.state, it.fetch.state.as_str()), (State::Error, "error"));
+    }
+
+    #[test]
+    fn home_manager_item_reads_local_image_and_generation() {
+        let http = net(OLD);
+        let dk = FakeDocker { running: Some(OLD.into()), local_new: RefCell::new(false), pulls: RefCell::new(vec![]), pull_ok: true };
+        let mut files = HashMap::new();
+        files.insert("/p/home-manager".to_string(), "/s/profiles/home-manager-7-link".to_string());
+        let sys = FakeSys { free: None, files };
+        let mut cache = MemCache::default();
+        let c = cfg(false);
+        let mut e = Engine { cfg: &c, http: &http, docker: &dk, sys: &sys, cache: &mut cache, rate: RateGuard::default(), creds: HashMap::new() };
+        let hm = HmCatalog { image: "ghcr.io/o/a:latest".into(), profile_link: "/p/home-manager".into() };
+        let it = e.eval_hm(&hm, "h", false, &mut |_| {});
+        assert_eq!((it.kind.as_str(), it.state), ("home-manager", State::Current));
+        assert_eq!(it.extra.as_ref().unwrap()["generation"], 7);
+        assert_eq!(it.name, "home-manager generation (h)");
+        // image not retained locally: running unknown, honest note
+        let dk2 = FakeDocker { running: None, local_new: RefCell::new(false), pulls: RefCell::new(vec![]), pull_ok: true };
+        let mut cache2 = MemCache::default();
+        let mut e2 = Engine { cfg: &c, http: &http, docker: &dk2, sys: &sys, cache: &mut cache2, rate: RateGuard::default(), creds: HashMap::new() };
+        let it2 = e2.eval_hm(&hm, "h", false, &mut |_| {});
+        assert_eq!(it2.state, State::Unknown);
+        assert!(it2.extra.unwrap()["note"].as_str().unwrap().contains("not retained"));
+    }
+
+    #[test]
+    fn run_orders_items_filters_and_reuses_previous() {
+        let c: Config = serde_json::from_value(serde_json::json!({"schema":1,"host":"h","arch":"aarch64","api_bases":[],"state_dir":"/s",
+            "items":[{"id":"a","name":"a","image":"ghcr.io/o/a:latest","container":"a","service":"svc-a"},{"id":"b","name":"b","image":"ghcr.io/o/a:latest","container":"b"}],
+            "releases":[{"id":"r","name":"r","repo":"o/r","tag_prefix":"p-"}],
+            "hm":{"image":"ghcr.io/o/a:latest","profile_link":"/p/home-manager"}})).unwrap();
+        let mut http = net(OLD);
+        http.script.push(("GET".into(), "/releases".into(), resp(200, &[], r#"[{"tag_name":"p-1","published_at":"2026-01-01T00:00:00Z"}]"#)));
+        let dk = FakeDocker { running: Some(OLD.into()), local_new: RefCell::new(false), pulls: RefCell::new(vec![]), pull_ok: true };
+        let mut files = HashMap::new();
+        files.insert("/p/home-manager".to_string(), "/s/home-manager-2-link".to_string());
+        let sys = FakeSys { free: None, files };
+        let mut cache = MemCache::default();
+        let mut e = Engine { cfg: &c, http: &http, docker: &dk, sys: &sys, cache: &mut cache, rate: RateGuard::default(), creds: HashMap::new() };
+        let full = e.run(&Opts::default(), 1, None, &mut |_| {});
+        assert_eq!(full.items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), vec!["home-manager", "r", "a", "b"]);
+        assert_eq!(full.items[2].extra.as_ref().unwrap()["service"], "svc-a");
+        assert_eq!(full.events.len(), 4);
+        assert_eq!(full.cycle, 1);
+        let n = http.log.borrow().len();
+        let part = e.run(&Opts { only: vec!["b".into()], force_download: vec![] }, 2, Some(&full), &mut |_| {});
+        assert_eq!(part.items.len(), 4, "items outside `only` are carried over from the previous report");
+        assert!(part.events.is_empty());
+        assert!(http.log.borrow().len() > n);
+        let after = http.log.borrow().len();
+        let only_r = e.run(&Opts { only: vec!["r".into()], force_download: vec![] }, 3, None, &mut |_| {});
+        assert_eq!(only_r.items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), vec!["r"]);
+        assert_eq!(http.log.borrow().len(), after + 1, "only the release was fetched");
+    }
+
+    #[test]
+    fn pinned_image_that_differs_from_running_is_behind_and_never_pulled() {
+        let http = Fake { log: RefCell::new(vec![]), script: vec![] };
+        let dk = FakeDocker { running: Some(OLD.into()), local_new: RefCell::new(false), pulls: RefCell::new(vec![]), pull_ok: true };
+        let sys = FakeSys { free: Some(50 * GB), files: HashMap::new() };
+        let mut cache = MemCache::default();
+        let c = cfg(true);
+        let mut e = Engine { cfg: &c, http: &http, docker: &dk, sys: &sys, cache: &mut cache, rate: RateGuard::default(), creds: HashMap::new() };
+        let it = e.eval_image("a", "a", "container", &format!("ghcr.io/o/a:1@{}", NEW), RunningRef::Container("a".into()), true, &mut |_| {});
+        assert_eq!(it.state, State::Behind);
+        assert!(dk.pulls.borrow().is_empty());
+        assert!(http.log.borrow().is_empty());
+        assert_eq!(it.download.size_bytes, None);
+    }
+
+    #[test]
+    fn release_running_falls_back_to_tag_and_token_file_is_used() {
+        let body = r#"[{"tag_name":"p-2","published_at":"2026-02-01T00:00:00Z"}]"#;
+        let http = Fake { log: RefCell::new(vec![]), script: vec![("GET".into(), "/releases".into(), resp(200, &[], body))] };
+        let dk = FakeDocker { running: None, local_new: RefCell::new(false), pulls: RefCell::new(vec![]), pull_ok: true };
+        let mut files = HashMap::new();
+        files.insert("/empty".to_string(), "  \n".to_string());
+        files.insert("/tok".to_string(), "tkn\n".to_string());
+        let sys = FakeSys { free: None, files };
+        let mut c = cfg(false);
+        let w = ReleaseWatch { id: "r".into(), name: "r".into(), repo: "o/r".into(), tag_prefix: "p-".into(), running_file: Some("/empty".into()), running_tag: Some("p-2".into()) };
+        let mut cache = MemCache::default();
+        {
+            let mut e = Engine { cfg: &c, http: &http, docker: &dk, sys: &sys, cache: &mut cache, rate: RateGuard::default(), creds: HashMap::new() };
+            let it = e.eval_release(&w);
+            assert_eq!((it.state, it.running.as_deref()), (State::Current, Some("p-2")));
+        }
+        assert!(!http.log.borrow()[0].2.iter().any(|(k, _)| k == "Authorization"), "blank token file means anonymous");
+        c.github_token_file = Some("/tok".into());
+        let mut cache2 = MemCache::default();
+        let mut e = Engine { cfg: &c, http: &http, docker: &dk, sys: &sys, cache: &mut cache2, rate: RateGuard::default(), creds: HashMap::new() };
+        e.eval_release(&w);
+        assert!(http.log.borrow()[1].2.iter().any(|(k, v)| k == "Authorization" && v == "Bearer tkn"));
+        let bad = ReleaseWatch { tag_prefix: "zzz".into(), ..w.clone() };
+        let it = e.eval_release(&bad);
+        assert_eq!(it.state, State::Error);
     }
 
     #[test]

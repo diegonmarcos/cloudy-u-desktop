@@ -91,37 +91,36 @@ pub struct Challenge {
     pub scope: Option<String>,
 }
 
+/// Split on commas that are not inside double quotes.
+pub fn split_params(s: &str) -> Vec<String> {
+    let mut out = vec![];
+    let mut cur = String::new();
+    let mut quoted = false;
+    for c in s.chars() {
+        match c {
+            '"' => { quoted = !quoted; cur.push(c); }
+            ',' if !quoted => { out.push(std::mem::take(&mut cur)); }
+            _ => cur.push(c),
+        }
+    }
+    out.push(cur);
+    out
+}
+
 /// `Bearer realm="https://ghcr.io/token",service="ghcr.io",scope="repository:x/y:pull"`
 pub fn parse_www_authenticate(h: &str) -> Option<Challenge> {
     let h = h.trim();
     let rest = h.strip_prefix("Bearer ").or_else(|| h.strip_prefix("bearer "))?;
     let mut ch = Challenge::default();
-    let mut i = 0usize;
-    let b = rest.as_bytes();
-    while i < b.len() {
-        while i < b.len() && (b[i] == b',' || b[i] == b' ') { i += 1; }
-        let ks = i;
-        while i < b.len() && b[i] != b'=' { i += 1; }
-        if i >= b.len() { break; }
-        let key = rest[ks..i].trim().to_ascii_lowercase();
-        i += 1;
-        let val;
-        if i < b.len() && b[i] == b'"' {
-            i += 1;
-            let vs = i;
-            while i < b.len() && b[i] != b'"' { i += 1; }
-            val = rest[vs..i].to_string();
-            i += 1;
-        } else {
-            let vs = i;
-            while i < b.len() && b[i] != b',' { i += 1; }
-            val = rest[vs..i].trim().to_string();
-        }
-        match key.as_str() {
-            "realm" => ch.realm = val,
-            "service" => ch.service = Some(val),
-            "scope" => ch.scope = Some(val),
-            _ => {}
+    for part in split_params(rest) {
+        if let Some((k, v)) = part.split_once('=') {
+            let v = v.trim().trim_matches('"').to_string();
+            match k.trim().to_ascii_lowercase().as_str() {
+                "realm" => ch.realm = v,
+                "service" => ch.service = Some(v),
+                "scope" => ch.scope = Some(v),
+                _ => {}
+            }
         }
     }
     if ch.realm.is_empty() { None } else { Some(ch) }
@@ -245,6 +244,14 @@ mod tests {
         assert!(ImageRef::parse("a b").is_err());
         assert!(ImageRef::parse("x@sha256:zz").is_err());
         assert!(ImageRef::parse("x:").is_err());
+        // a colon before the last slash is a port, not a tag
+        let p = ImageRef::parse("host.io:5000/a/b").unwrap();
+        assert_eq!((p.registry.as_str(), p.repo.as_str(), p.tag.clone()), ("host.io:5000", "a/b", None));
+        let t = ImageRef::parse("host.io:5000/a/b:v1").unwrap();
+        assert_eq!(t.tag.as_deref(), Some("v1"));
+        assert_eq!(ImageRef::parse("index.docker.io/library/x:1").unwrap().registry, "docker.io");
+        assert_eq!(ImageRef::parse("ghcr.io/o/a").unwrap().manifest_url("latest"), "https://ghcr.io/v2/o/a/manifests/latest");
+        assert_eq!(ImageRef::parse("ghcr.io/o/a:1").unwrap().name(), "ghcr.io/o/a");
     }
 
     #[test]
@@ -273,6 +280,11 @@ mod tests {
         assert_eq!(token_url(&c, "o/a"), "https://ghcr.io/token?scope=repository:o/a:pull&service=ghcr.io");
         let c2 = parse_www_authenticate(r#"Bearer realm="https://auth.docker.io/token",service="registry.docker.io""#).unwrap();
         assert_eq!(token_url(&c2, "library/redis"), "https://auth.docker.io/token?scope=repository:library/redis:pull&service=registry.docker.io");
+        let c3 = parse_www_authenticate(r#"bearer realm="https://r/t", scope="repository:a:pull,push" , extra=1"#).unwrap();
+        assert_eq!(c3.scope.as_deref(), Some("repository:a:pull,push"));
+        assert_eq!(c3.realm, "https://r/t");
+        assert_eq!(token_url(&Challenge { realm: "https://r/t?x=1".into(), service: None, scope: None }, "o/a"), "https://r/t?x=1&scope=repository:o/a:pull");
+        assert_eq!(split_params(r#"a="1,2",b=3"#), vec![r#"a="1,2""#.to_string(), "b=3".to_string()]);
         assert!(parse_www_authenticate("Basic realm=\"x\"").is_none());
         assert!(parse_www_authenticate("Bearer service=\"x\"").is_none());
         assert_eq!(url_encode("a b&c"), "a%20b%26c");
@@ -307,6 +319,9 @@ mod tests {
         assert_eq!(p.percent(), 12);
         p.feed(r#"{"status":"Pull complete","id":"l2"}"#);
         assert_eq!(p.bytes(), (350, 400));
+        let mut z = PullProgress::default();
+        z.feed(r#"{"status":"Pull complete","id":"nototal"}"#);
+        assert_eq!(z.bytes(), (0, 0));
         p.feed("not json");
         p.feed(r#"{"status":"Pulling from x"}"#);
         assert_eq!(p.bytes(), (350, 400));

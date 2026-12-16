@@ -228,5 +228,6 @@ mod tests {
         assert_eq!((c.poll_interval_s, c.command_poll_s, c.max_download_mb, c.min_free_gb), (600, 15, 300, 12));
         assert!(!c.predownload && c.items.is_empty() && c.hm.is_none());
         assert_eq!(c.docker_socket, "/var/run/docker.sock");
+        assert_eq!(c.disk_path, "/");
     }
 }

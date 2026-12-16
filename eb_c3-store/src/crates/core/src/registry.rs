@@ -256,6 +256,14 @@ pub mod tests {
     fn base64_roundtrip_and_docker_config() {
         for s in ["", "a", "ab", "abc", "user:pass/+=x"] { assert_eq!(b64_decode(&b64_encode(s.as_bytes())).unwrap(), s.as_bytes()); }
         assert_eq!(b64_encode(b"user:pw"), "dXNlcjpwdw==");
+        assert_eq!(b64_encode(b"Man"), "TWFu");
+        assert_eq!(b64_encode(&[0xff, 0xfe, 0xfd]), "//79");
+        assert_eq!(b64_encode(&[0xff, 0xfe]), "//4=");
+        assert_eq!(b64_decode("//79").unwrap(), vec![0xff, 0xfe, 0xfd]);
+        assert_eq!(b64_decode("TWFu\n").unwrap(), b"Man");
+        assert_eq!(b64_decode("TW=Fu").unwrap(), b"Man");
+        assert_eq!(b64_decode("!!!"), None);
+        assert_eq!(b64_decode("dXNlcjpwdw==").unwrap(), b"user:pw");
         let cfg = r#"{"auths":{"ghcr.io":{"auth":"dXNlcjpwdw=="}}}"#;
         assert_eq!(creds_from_docker_config(cfg, "ghcr.io"), Some(("user".into(), "pw".into())));
         assert_eq!(creds_from_docker_config(cfg, "quay.io"), None);
@@ -345,7 +353,9 @@ pub mod tests {
     fn rate_guard_and_releases() {
         let mut g = RateGuard::default();
         assert!(g.allow(0));
-        g.observe(&resp(200, &[("x-ratelimit-remaining", "3"), ("x-ratelimit-reset", "1000")], ""));
+        g.observe(&resp(200, &[("x-ratelimit-remaining", "5"), ("x-ratelimit-reset", "1000")], ""));
+        assert!(g.allow(0), "5 remaining is still allowed");
+        g.observe(&resp(200, &[("x-ratelimit-remaining", "4")], ""));
         assert!(!g.allow(999));
         assert!(g.allow(1000));
         g.observe(&resp(200, &[("x-ratelimit-remaining", "50")], ""));
@@ -376,6 +386,11 @@ pub mod tests {
     fn file_cache_roundtrip() {
         let dir = std::env::temp_dir().join(format!("c3store-fc-{}", std::process::id()));
         let mut c = FileCache { dir: dir.clone() };
+        assert_ne!(fnv("a"), fnv("b"));
+        assert_eq!(fnv("a"), fnv("a"));
+        assert_eq!(fnv("a").len(), 16);
+        assert_eq!(fnv(""), "cbf29ce484222325");
+        assert_eq!(fnv("a"), "af63dc4c8601ec8c");
         assert!(c.get("k").is_none());
         c.put("k", CacheEntry { etag: Some("e".into()), value: "v".into(), at: 7 });
         assert_eq!(c.get("k").unwrap(), CacheEntry { etag: Some("e".into()), value: "v".into(), at: 7 });

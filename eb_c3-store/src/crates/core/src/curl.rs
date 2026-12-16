@@ -156,6 +156,13 @@ mod tests {
         let r2 = parse_response(b"HTTP/1.1 100 Continue\r\n\r\nHTTP/2 304 \r\netag: x\r\n\r\n").unwrap();
         assert_eq!(r2.status, 304);
         assert_eq!(r2.header("etag"), Some("x"));
+        let c = parse_response(b"HTTP/1.1 200 Connection established\r\n\r\nHTTP/2 200 \r\netag: z\r\n\r\nbody").unwrap();
+        assert_eq!((c.status, c.text().as_str(), c.header("etag")), (200, "body", Some("z")));
+        // a plain 200 whose body text happens to start with HTTP/ is not an interim block
+        let lit = parse_response(b"HTTP/1.1 200 OK\r\n\r\nHTTP/ is a protocol").unwrap();
+        assert_eq!(lit.text(), "HTTP/ is a protocol");
+        let cont = parse_response(b"HTTP/1.1 100 Continue\r\n\r\nnot http").unwrap();
+        assert_eq!((cont.status, cont.text().as_str()), (100, "not http"));
         assert!(parse_response(b"garbage").is_err());
         assert!(parse_response(b"FTP 200 OK\r\n\r\n").is_err());
         let r3 = parse_response(b"HTTP/1.0 401 Unauthorized\nwww-authenticate: Bearer realm=\"r\"\n\nbody").unwrap();
