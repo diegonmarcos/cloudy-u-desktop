@@ -121,7 +121,8 @@ fn collect() -> (Vec<Value>, bool, String) {
         if !source.is_empty() { source.push_str(" + "); }
         source.push_str("c3 API");
     }
-    (out, reachable || !out.is_empty(), if source.is_empty() { "none".into() } else { source })
+    let any = reachable || !out.is_empty();
+    (out, any, if source.is_empty() { "none".into() } else { source })
 }
 
 fn icon_for(kind: TrayKind) -> Image<'static> {
