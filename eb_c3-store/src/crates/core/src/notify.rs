@@ -151,6 +151,8 @@ mod tests {
         let out = n.decide(&[e1, e2], 1);
         assert_eq!((out[0].title.as_str(), out[1].title.as_str()), ("c3-store: installed", "c3-store: install failed"));
         n.cap = 2;
+        n.decide(&[ev("c1"), ev("c2")], 500);
+        assert!(n.decide(&[ev("c1"), ev("c2")], 600).is_empty(), "exactly at the cap nothing is evicted");
         n.decide(&[ev("x1"), ev("x2"), ev("x3")], 1000);
         assert!(n.seen.len() <= 2);
         assert_eq!(n.decide(&[ev("x1")], 2000).len(), 1, "forgotten keys may notify again");

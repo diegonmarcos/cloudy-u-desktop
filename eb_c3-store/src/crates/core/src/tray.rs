@@ -145,6 +145,8 @@ mod tests {
         assert_eq!(host_line(&h), "oci-apps: 1 current, 1 behind, 1 downloading, 1 ready, 1 failed");
         h.stale = true;
         assert!(host_line(&h).ends_with(" (stale)"));
+        assert_eq!(host_line(&host("solo", vec![it("a", State::Current)])), "solo: 1 current");
+        assert_eq!(host_line(&host("empty", vec![])), "empty: 0 current");
         let p = pending_installs(&[h.clone()]);
         assert_eq!(p.iter().map(|(_, i)| i.id.as_str()).collect::<Vec<_>>(), vec!["c", "b"]);
         assert_eq!(p[0].0, "oci-apps");

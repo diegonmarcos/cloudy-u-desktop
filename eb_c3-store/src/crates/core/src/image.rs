@@ -20,11 +20,9 @@ impl ImageRef {
             Some((r, d)) => (r, Some(normalize_digest(d).ok_or_else(|| format!("bad digest in {:?}", s))?)),
             None => (s, None),
         };
-        let tail_start = rest.rfind('/').map(|i| i + 1).unwrap_or(0);
-        let (name, tag) = match rest[tail_start..].rfind(':') {
-            Some(c) => (&rest[..tail_start + c], Some(rest[tail_start + c + 1..].to_string())),
-            None => (rest, None),
-        };
+        let (head, last) = match rest.rsplit_once('/') { Some((h, l)) => (Some(h), l), None => (None, rest) };
+        let (last_name, tag) = match last.rsplit_once(':') { Some((n, t)) => (n, Some(t.to_string())), None => (last, None) };
+        let name = match head { Some(h) => format!("{}/{}", h, last_name), None => last_name.to_string() };
         if name.is_empty() || tag.as_deref() == Some("") {
             return Err(format!("bad image ref {:?}", s));
         }
@@ -247,6 +245,8 @@ mod tests {
         assert_eq!((p.registry.as_str(), p.repo.as_str(), p.tag.clone()), ("host.io:5000", "a/b", None));
         let t = ImageRef::parse("host.io:5000/a/b:v1").unwrap();
         assert_eq!(t.tag.as_deref(), Some("v1"));
+        let odd = ImageRef::parse("a.b:/c").unwrap();
+        assert_eq!((odd.registry.as_str(), odd.repo.as_str(), odd.tag.clone()), ("a.b:", "c", None));
         assert_eq!(ImageRef::parse("index.docker.io/library/x:1").unwrap().registry, "docker.io");
         assert_eq!(ImageRef::parse("ghcr.io/o/a").unwrap().manifest_url("latest"), "https://ghcr.io/v2/o/a/manifests/latest");
         assert_eq!(ImageRef::parse("ghcr.io/o/a:1").unwrap().name(), "ghcr.io/o/a");
