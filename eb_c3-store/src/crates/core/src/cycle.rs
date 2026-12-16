@@ -115,13 +115,19 @@ impl<'a> Engine<'a> {
         let mut it = self.blank(id, name, kind, Some(image.to_string()));
         let img = match ImageRef::parse(image) { Ok(i) => i, Err(e) => { it.fetch = stage_err(now, e); return self.finish(it, false, false); } };
         // running digest (what the host runs now)
-        it.running = match &running_ref {
+        let (running, note) = match &running_ref {
             RunningRef::Container(c) => match self.docker.container_image_id(c) {
-                Ok(Some(iid)) => match self.docker.image_repo_digests(&iid) { Ok(Some(rd)) => repo_digest_for(&rd, &img), _ => None },
-                _ => None,
+                Ok(Some(iid)) => running_from_image(self.docker.image_repo_digests(&iid), &img),
+                Ok(None) => (None, "container is not present on this host".to_string()),
+                Err(e) => (None, format!("docker: {}", e)),
             },
-            RunningRef::LocalImage(r) => match self.docker.image_repo_digests(r) { Ok(Some(rd)) => repo_digest_for(&rd, &img), _ => None },
+            RunningRef::LocalImage(r) => match self.docker.image_repo_digests(r) {
+                Ok(None) => (None, "image is not retained locally".to_string()),
+                other => running_from_image(other, &img),
+            },
         };
+        it.running = running;
+        if it.running.is_none() { it.extra = Some(serde_json::json!({"running_note": note})); }
         // FETCH
         let mut reg = Registry::new(self.http, self.creds.clone());
         let fetched = reg.latest_digest(&img, self.cache, now);
@@ -185,7 +191,8 @@ impl<'a> Engine<'a> {
         let mut it = self.eval_image("home-manager", &format!("home-manager generation ({})", host), "home-manager", &hm.image, RunningRef::LocalImage(hm.image.clone()), forced, prog);
         let link = self.sys.read_link(&hm.profile_link);
         let gen = link.as_deref().and_then(parse_generation);
-        it.extra = Some(serde_json::json!({"generation": gen, "profile_link": link, "note": if it.running.is_none() { "built image is not retained locally; the running digest cannot be read, only the generation number" } else { "" }}));
+        let note = it.extra.as_ref().and_then(|e| e.get("running_note").cloned());
+        it.extra = Some(serde_json::json!({"generation": gen, "profile_link": link, "running_note": note, "note": if it.running.is_none() { "built image is not retained locally; the running digest cannot be read, only the generation number" } else { "" }}));
         it
     }
 
@@ -231,7 +238,8 @@ impl<'a> Engine<'a> {
                 } else {
                     let c = cfg.items.iter().find(|i| &i.id == id).unwrap().clone();
                     let mut it = self.eval_image(&c.id, &c.name, "container", &c.image, RunningRef::Container(c.container.clone()), forced(id), &mut sink);
-                    it.extra = Some(serde_json::json!({"service": c.service, "container": c.container}));
+                    let note = it.extra.as_ref().and_then(|e| e.get("running_note").cloned());
+                    it.extra = Some(serde_json::json!({"service": c.service, "container": c.container, "running_note": note}));
                     it
                 }
             };
@@ -262,6 +270,19 @@ pub fn generations(links: &[(String, String, u64)]) -> Vec<Generation> {
     g.sort_by(|a, b| b.n.cmp(&a.n));
     g.truncate(30);
     g
+}
+
+/// Running digest of a local image from its RepoDigests, with the reason when there is none.
+fn running_from_image(rd: Result<Option<Vec<String>>, String>, img: &ImageRef) -> (Option<String>, String) {
+    match rd {
+        Ok(Some(list)) => match repo_digest_for(&list, img) {
+            Some(d) => (Some(d), String::new()),
+            None if list.is_empty() => (None, "running image has no registry digest (built locally or loaded)".to_string()),
+            None => (None, format!("running image has no digest for {} (it came from another repository)", img.name())),
+        },
+        Ok(None) => (None, "running image is not in the local image store".to_string()),
+        Err(e) => (None, format!("docker: {}", e)),
+    }
 }
 
 pub enum RunningRef { Container(String), LocalImage(String) }
@@ -430,6 +451,7 @@ mod tests {
         let mut e = Engine { cfg: &c, http: &http, docker: &dk, sys: &sys, cache: &mut cache, rate: RateGuard::default(), creds: HashMap::new() };
         let it = e.eval_image("a", "a", "container", "ghcr.io/o/a:latest", RunningRef::Container("a".into()), true, &mut |_| {});
         assert_eq!((it.state, it.running.clone()), (State::Unknown, None));
+        assert_eq!(it.extra.as_ref().unwrap()["running_note"], "running image has no registry digest (built locally or loaded)");
         assert!(dk.pulls.borrow().is_empty());
         assert_eq!(it.download.size_bytes, None);
         assert_eq!(it.download.state, "none");
@@ -472,6 +494,44 @@ mod tests {
         let b = r.items.iter().find(|i| i.id == "b").unwrap();
         assert_eq!(a.download.state, "none");
         assert_eq!(b.download.state, "done");
+    }
+
+    struct Odd { absent: bool }
+    impl Docker for Odd {
+        fn container_image_id(&self, _: &str) -> Result<Option<String>, String> { if self.absent { Ok(None) } else { Err("socket closed".into()) } }
+        fn image_repo_digests(&self, _: &str) -> Result<Option<Vec<String>>, String> { Ok(None) }
+        fn pull(&self, _: &str, _: &str, _: Option<(String, String)>, _: &mut dyn FnMut(&str) -> bool) -> Result<(), String> { Ok(()) }
+    }
+
+    #[test]
+    fn absent_container_and_docker_errors_have_their_own_notes() {
+        let c = cfg(false);
+        let sys = FakeSys { free: None, files: HashMap::new() };
+        for (absent, want) in [(true, "container is not present on this host"), (false, "docker: socket closed")] {
+            let http = net(NEW);
+            let dk = Odd { absent };
+            let mut cache = MemCache::default();
+            let mut e = Engine { cfg: &c, http: &http, docker: &dk, sys: &sys, cache: &mut cache, rate: RateGuard::default(), creds: HashMap::new() };
+            let it = e.eval_image("a", "a", "container", "ghcr.io/o/a:latest", RunningRef::Container("a".into()), false, &mut |_| {});
+            assert_eq!(it.extra.as_ref().unwrap()["running_note"], want);
+            assert_eq!(it.state, State::Unknown);
+        }
+        let http = net(NEW);
+        let dk = Odd { absent: true };
+        let mut cache = MemCache::default();
+        let mut e = Engine { cfg: &c, http: &http, docker: &dk, sys: &sys, cache: &mut cache, rate: RateGuard::default(), creds: HashMap::new() };
+        let it = e.eval_image("h", "h", "home-manager", "ghcr.io/o/a:latest", RunningRef::LocalImage("ghcr.io/o/a:latest".into()), false, &mut |_| {});
+        assert_eq!(it.extra.as_ref().unwrap()["running_note"], "image is not retained locally");
+    }
+
+    #[test]
+    fn running_notes_name_the_real_reason() {
+        let img = ImageRef::parse("ghcr.io/o/a:latest").unwrap();
+        assert_eq!(running_from_image(Ok(Some(vec![format!("ghcr.io/o/a@{}", OLD)])), &img), (Some(OLD.to_string()), String::new()));
+        assert!(running_from_image(Ok(Some(vec![])), &img).1.contains("built locally"));
+        assert!(running_from_image(Ok(Some(vec![format!("ghcr.io/o/b@{}", OLD)])), &img).1.contains("another repository"));
+        assert!(running_from_image(Ok(None), &img).1.contains("not in the local image store"));
+        assert_eq!(running_from_image(Err("x".into()), &img).1, "docker: x");
     }
 
     #[test]
