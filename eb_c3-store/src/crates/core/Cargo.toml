@@ -1,0 +1,10 @@
+[package]
+name = "c3-store-core"
+version = "0.1.0"
+edition = "2021"
+description = "c3-store core: image refs, registry/GitHub fetch with ETag cache, docker socket client, state classification and report model"
+license = "MIT"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

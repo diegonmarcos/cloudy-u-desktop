@@ -1,0 +1,15 @@
+[package]
+name = "c3-stored"
+version = "0.1.0"
+edition = "2021"
+description = "c3-stored: headless per-host pull agent (Fetch, Download, Report) of the fleet factory"
+license = "MIT"
+
+[[bin]]
+name = "c3-stored"
+path = "src/main.rs"
+
+[dependencies]
+c3-store-core = { path = "../core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

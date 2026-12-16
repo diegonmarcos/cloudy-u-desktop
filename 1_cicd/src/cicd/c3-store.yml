@@ -1,0 +1,117 @@
+name: c3-store
+
+# c3-store (ticket #2150): the VM/desktop counterpart of Cloud Store. Rust workspace in eb_c3-store/src:
+# c3-store-core (fetch/compare/report logic) and c3-stored (headless per-host pull agent). Builds run here,
+# never on the VMs. Tests, cargo-mutants on the core, static musl binaries for both fleet architectures
+# (each built natively: x86_64 on ubuntu-latest, aarch64 on the arm runner), then a release asset the
+# home-manager module (cloudy-t-infra b_infra/_shared/vm-pilot modules/agents/c3-store.nix) pins by tag
+# and sha256, the same delivery as vm-pilotd.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'eb_c3-store/src/Cargo.*'
+      - 'eb_c3-store/src/crates/**'
+      - '.github/workflows/c3-store.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: eb_c3-store/src
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: eb_c3-store/src
+      - name: clippy-free compile check and tests
+        run: cargo test --workspace --locked 2>&1 | tail -n 80
+        shell: bash
+  mutants:
+    runs-on: ubuntu-latest
+    needs: test
+    defaults:
+      run:
+        working-directory: eb_c3-store/src
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@cargo-mutants
+      - name: mutation check of the fetch/compare/gate logic (every mutant must be caught)
+        run: cargo mutants -p c3-store-core --no-shuffle --timeout 120 -j 2 --exclude-re 'RealSys|CurlHttp|DockerSock|FileCache' -- --lib
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mutants-out
+          path: eb_c3-store/src/mutants.out
+          retention-days: 14
+  build:
+    needs: test
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-latest, target: x86_64-unknown-linux-musl }
+          - { arch: arm64, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        working-directory: eb_c3-store/src
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: eb_c3-store/src
+          key: ${{ matrix.target }}
+      - name: static release binary
+        run: |
+          cargo build --release --locked --target ${{ matrix.target }} -p c3-stored
+          mkdir -p ../../out
+          cp target/${{ matrix.target }}/release/c3-stored ../../out/c3-stored-linux-${{ matrix.arch }}
+          ls -l ../../out; file ../../out/* || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: c3-stored-${{ matrix.arch }}
+          path: out/
+          retention-days: 14
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [build, mutants]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: publish release asset (tag = source tree id)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          TREE=$(git rev-parse HEAD:eb_c3-store/src/crates)
+          TAG="c3-stored-$(printf '%s' "$TREE" | cut -c1-12)"
+          cd out
+          for f in c3-stored-linux-amd64 c3-stored-linux-arm64; do sha256sum "$f" | sed "s#  .*#  $f#" > "$f.sha256"; done
+          cat ./*.sha256
+          if gh release view "$TAG" >/dev/null 2>&1; then echo "release $TAG exists - leaving it"; exit 0; fi
+          gh release create "$TAG" ./* --target "$GITHUB_SHA" --title "$TAG" \
+            --notes "c3-stored static binaries (ticket #2150), built from source tree $TREE by c3-store.yml"
+          echo "published $TAG"

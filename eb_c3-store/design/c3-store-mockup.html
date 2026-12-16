@@ -1,0 +1,1440 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NixForge — Declarative OS, Home-Manager & Ventoy Store</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #090b10;
+      color: #e2e8f0;
+    }
+    .font-mono {
+      font-family: 'JetBrains Mono', monospace;
+    }
+    /* Custom scrollbar */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #0d1017;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #1e2536;
+      border-radius: 3px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #334155;
+    }
+    @keyframes pulse-subtle {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.5; }
+    }
+    .animate-pulse-subtle {
+      animation: pulse-subtle 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col overflow-x-hidden selection:bg-indigo-500/30 selection:text-indigo-200">
+
+  <!-- TOP HORIZONTAL NAVIGATION BAR -->
+  <header class="sticky top-0 z-40 bg-[#0d1017]/95 backdrop-blur-md border-b border-slate-800/80">
+    <!-- Top Utility Bar: Brand, Search, Generation & Actions -->
+    <div class="max-w-[1600px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+      
+      <!-- Brand Identity -->
+      <div class="flex items-center gap-3 shrink-0">
+        <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-500 via-blue-600 to-cyan-500 flex items-center justify-center shadow-lg shadow-indigo-500/20 border border-white/10">
+          <svg class="w-4 h-4 text-white" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21 7.5l-9-5.25L3 7.5m18 0l-9 5.25m9-5.25v9l-9 5.25M3 7.5l9 5.25M3 7.5v9l9 5.25m0-9v9" />
+          </svg>
+        </div>
+        <div class="flex items-center gap-2">
+          <span class="font-bold text-white tracking-tight text-sm sm:text-base">NixForge</span>
+          <span class="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-slate-800 text-cyan-400 border border-slate-700">Tauri 2</span>
+        </div>
+
+        <!-- NODE / MACHINE PROFILE IDENTITY SELECTOR -->
+        <div class="flex items-center gap-1.5 bg-[#141824] border border-indigo-500/40 rounded-lg px-2.5 py-1.5 ml-1">
+          <span class="text-[10px] font-mono uppercase text-indigo-400 hidden sm:inline">Node ID:</span>
+          <select id="profile-select" onchange="switchMachineProfile(this.value)" class="bg-transparent text-xs font-mono font-semibold text-white focus:outline-none cursor-pointer">
+            <option value="admin-custom" class="bg-[#0d1017]">Admin (All Catalog • Custom Install)</option>
+            <option value="homelab-server-01" class="bg-[#0d1017]" selected>homelab-server-01 (x86_64-linux • Server)</option>
+            <option value="workstation-ryzen" class="bg-[#0d1017]">workstation-ryzen (x86_64-linux • Desktop)</option>
+            <option value="edge-nas-arm64" class="bg-[#0d1017]">edge-nas-arm64 (aarch64-linux • NAS/Edge)</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Right Controls: Search, Generation Switcher, Flake & Terminal -->
+      <div class="flex items-center gap-2 sm:gap-3">
+        <!-- Search Input -->
+        <div class="relative hidden xl:block w-64">
+          <svg class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
+          </svg>
+          <input id="search-input" type="text" oninput="renderTable()" placeholder="Filter Nix attr, container, ISO..." class="w-full bg-[#141824] border border-slate-800 rounded-lg pl-8 pr-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500 transition" />
+        </div>
+
+        <!-- Generation Rollback Switcher -->
+        <div class="hidden sm:flex items-center gap-1.5 bg-[#141824] border border-slate-800 rounded-lg px-2.5 py-1.5">
+          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse-subtle"></span>
+          <select id="gen-select" onchange="switchGeneration(this.value)" class="bg-transparent text-xs font-mono text-slate-300 focus:outline-none cursor-pointer">
+            <option value="42" class="bg-[#0d1017]">Gen #42 (Current)</option>
+            <option value="41" class="bg-[#0d1017]">Gen #41 (Rollback)</option>
+            <option value="40" class="bg-[#0d1017]">Gen #40 (Stable LTS)</option>
+          </select>
+        </div>
+
+        <!-- Flake Preview Drawer Trigger -->
+        <button onclick="toggleFlakeDrawer()" class="flex items-center gap-1.5 bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border border-indigo-500/30 px-3 py-1.5 rounded-lg text-xs font-mono font-medium transition cursor-pointer">
+          <span>❄</span>
+          <span class="hidden sm:inline">flake.nix</span>
+          <span id="staged-count" class="px-1.5 py-0.2 rounded-full bg-indigo-500 text-white text-[10px] font-bold">0</span>
+        </button>
+
+        <!-- Terminal Drawer Toggle -->
+        <button onclick="toggleTerminal()" class="bg-[#141824] hover:bg-slate-800 text-cyan-400 border border-slate-800 px-2.5 py-1.5 rounded-lg text-xs font-mono transition cursor-pointer">
+          &gt;_
+        </button>
+      </div>
+    </div>
+
+    <!-- ROW A: SYSTEM (OS vs Home-Manager) -->
+    <div class="border-t border-slate-800/80 bg-[#0b0e15]">
+      <div class="max-w-[1600px] mx-auto px-4 sm:px-6 py-2 flex items-center justify-between gap-4 overflow-x-auto">
+        <div class="flex items-center gap-3">
+          <span class="text-[11px] font-mono font-bold uppercase tracking-wider text-indigo-400 bg-indigo-500/10 border border-indigo-500/20 px-2 py-0.5 rounded shrink-0">
+            A) System
+          </span>
+          <div class="flex items-center gap-1.5" role="tablist" aria-label="System">
+            <button id="tab-sys-OS" onclick="selectSystemTab('OS')" class="nav-pill px-3 py-1 rounded-lg text-xs font-semibold transition whitespace-nowrap">
+              🖥️ OS <span class="font-mono text-[10px] opacity-75">(nixos-rebuild)</span>
+            </button>
+            <button id="tab-sys-HM" onclick="selectSystemTab('HM')" class="nav-pill px-3 py-1 rounded-lg text-xs font-semibold transition whitespace-nowrap">
+              🏠 Home-Manager <span class="font-mono text-[10px] opacity-75">(home.nix • Network)</span>
+            </button>
+            <button id="tab-sys-VENTOY" onclick="selectSystemTab('VENTOY')" class="nav-pill px-3 py-1 rounded-lg text-xs font-semibold transition whitespace-nowrap">
+              💿 Ventoy &amp; Boot ISOs <span class="font-mono text-[10px] opacity-75">(/dev/nvme1n1)</span>
+            </button>
+          </div>
+        </div>
+        <span class="hidden lg:inline text-[11px] font-mono text-slate-500">Declarative Host, Network &amp; Profile Closures</span>
+      </div>
+    </div>
+
+    <!-- ROW B: USER (Libraries, Containers, Desktop Apps, CLIs) -->
+    <div class="border-t border-slate-800/80 bg-[#090c12]">
+      <div class="max-w-[1600px] mx-auto px-4 sm:px-6 py-2 flex items-center justify-between gap-4 overflow-x-auto">
+        <div class="flex items-center gap-3">
+          <span class="text-[11px] font-mono font-bold uppercase tracking-wider text-cyan-400 bg-cyan-500/10 border border-cyan-500/20 px-2 py-0.5 rounded shrink-0">
+            B) User
+          </span>
+          <div class="flex items-center gap-1.5" role="tablist" aria-label="User">
+            <button id="tab-usr-Libraries" onclick="selectUserTab('Libraries')" class="nav-pill px-3 py-1 rounded-lg text-xs font-semibold transition whitespace-nowrap">
+              🧬 Libraries
+            </button>
+            <button id="tab-usr-Containers" onclick="selectUserTab('Containers')" class="nav-pill px-3 py-1 rounded-lg text-xs font-semibold transition whitespace-nowrap">
+              📦 Containers
+            </button>
+            <button id="tab-usr-Desktop Apps" onclick="selectUserTab('Desktop Apps')" class="nav-pill px-3 py-1 rounded-lg text-xs font-semibold transition whitespace-nowrap">
+              🪟 Desktop Apps
+            </button>
+            <button id="tab-usr-CLIs" onclick="selectUserTab('CLIs')" class="nav-pill px-3 py-1 rounded-lg text-xs font-semibold transition whitespace-nowrap">
+              ⌨️ CLIs
+            </button>
+          </div>
+        </div>
+        <span class="hidden lg:inline text-[11px] font-mono text-slate-500">Workspace Artifacts, Runtimes &amp; Toolchains</span>
+      </div>
+    </div>
+
+    <!-- ROW C: WORKFLOW (Full List: Repos, Commits, Actions, Releases) -->
+    <div class="border-t border-slate-800/80 bg-[#080a10]">
+      <div class="max-w-[1600px] mx-auto px-4 sm:px-6 py-2 flex items-center justify-between gap-4 overflow-x-auto">
+        <div class="flex items-center gap-3">
+          <button onclick="selectWorkflowTab('ALL')" class="text-[11px] font-mono font-bold uppercase tracking-wider text-amber-400 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 px-2 py-0.5 rounded shrink-0 transition cursor-pointer" title="Show Full Workflow List">
+            C) Workflow
+          </button>
+          <div class="flex items-center gap-1.5" role="tablist" aria-label="Workflow">
+            <button id="tab-wf-ALL" onclick="selectWorkflowTab('ALL')" class="nav-pill px-3 py-1 rounded-lg text-xs font-semibold transition whitespace-nowrap">
+              📋 Full List
+            </button>
+            <button id="tab-wf-Repos" onclick="selectWorkflowTab('Repos')" class="nav-pill px-3 py-1 rounded-lg text-xs font-semibold transition whitespace-nowrap">
+              📁 Repos
+            </button>
+            <button id="tab-wf-Commits" onclick="selectWorkflowTab('Commits')" class="nav-pill px-3 py-1 rounded-lg text-xs font-semibold transition whitespace-nowrap">
+              🔀 Commits
+            </button>
+            <button id="tab-wf-Actions" onclick="selectWorkflowTab('Actions')" class="nav-pill px-3 py-1 rounded-lg text-xs font-semibold transition whitespace-nowrap">
+              ⚡ Actions
+            </button>
+            <button id="tab-wf-Releases" onclick="selectWorkflowTab('Releases')" class="nav-pill px-3 py-1 rounded-lg text-xs font-semibold transition whitespace-nowrap">
+              🏷️ Releases
+            </button>
+          </div>
+        </div>
+        <span class="hidden lg:inline text-[11px] font-mono text-slate-500">GitOps Flake Pipelines, History &amp; Releases</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- MAIN CONTENT WORKSPACE -->
+  <main class="flex-1 max-w-[1600px] w-full mx-auto px-4 sm:px-6 pt-5 pb-72">
+    
+    <!-- Mobile Search Bar -->
+    <div class="md:hidden mb-4">
+      <input type="text" oninput="document.getElementById('search-input').value = this.value; renderTable();" placeholder="Search Nix attributes, containers, libraries, or ISOs..." class="w-full bg-[#141824] border border-slate-800 rounded-lg px-3.5 py-2 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
+    </div>
+
+    <!-- Context Header & Quick Rebuild Bar -->
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4 bg-[#10141f] border border-slate-800/90 rounded-xl p-4">
+      <div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <span id="header-level-badge" class="px-2 py-0.5 rounded text-[11px] font-mono font-semibold uppercase tracking-wider"></span>
+          <span id="header-profile-pill" class="px-2 py-0.5 rounded text-[11px] font-mono bg-emerald-500/10 text-emerald-300 border border-emerald-500/30"></span>
+          <h1 id="header-title" class="text-base sm:text-lg font-bold text-white tracking-tight">OS System Configuration</h1>
+        </div>
+        <p id="header-subtitle" class="text-xs text-slate-400 mt-1"></p>
+      </div>
+
+      <div class="flex items-center gap-2 shrink-0">
+        <label id="filter-profile-label" class="flex items-center gap-1.5 text-[11px] font-mono text-slate-300 bg-[#161c2b] border border-slate-800 px-2.5 py-2 rounded-lg cursor-pointer select-none">
+          <input id="filter-profile-only" type="checkbox" onchange="renderTable()" class="accent-indigo-500 rounded cursor-pointer" />
+          <span id="filter-profile-text">Only Node's Declared List</span>
+        </label>
+        <button id="qemu-btn" onclick="simulateQemuTest()" class="hidden px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-mono text-cyan-300 border border-slate-700 transition">
+          Boot Test in QEMU
+        </button>
+        <button onclick="runRebuildSwitch()" class="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs px-3.5 py-2 rounded-lg shadow-lg shadow-emerald-950/50 transition cursor-pointer">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M5.25 5.653c0-.856.917-1.398 1.667-.986l11.54 6.348a1.125 1.125 0 010 1.971l-11.54 6.347a1.125 1.125 0 01-1.667-.985V5.653z" />
+          </svg>
+          <span id="rebuild-btn-label">Apply nixos-rebuild switch</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- STRUCTURED TABLE UI -->
+    <div class="bg-[#0e121b] border border-slate-800/90 rounded-xl overflow-hidden shadow-xl">
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse">
+          <thead>
+            <tr class="bg-[#141926] border-b border-slate-800 text-[11px] font-mono uppercase tracking-wider text-slate-400">
+              <th class="py-3 px-4 w-12">State</th>
+              <th class="py-3 px-4">Package / Module</th>
+              <th class="py-3 px-4">Nix Attribute / Target</th>
+              <th class="py-3 px-4 hidden lg:table-cell">Description</th>
+              <th class="py-3 px-4 w-28">Version</th>
+              <th class="py-3 px-4 text-right w-64">Declarative &amp; Runtime Actions</th>
+            </tr>
+          </thead>
+          <tbody id="catalog-table-body" class="divide-y divide-slate-800/70 text-xs">
+            <!-- Table rows injected by JS -->
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+
+  <!-- SLIDE-OVER FLAKE.NIX / HOME.NIX DECLARATIVE DRAWER -->
+  <div id="flake-drawer" class="fixed inset-y-0 right-0 w-full max-w-lg bg-[#0d1017] border-l border-slate-800 shadow-2xl z-50 transform translate-x-full transition-transform duration-200 flex flex-col">
+    <div class="p-4 border-b border-slate-800 flex items-center justify-between bg-[#121622]">
+      <div>
+        <h3 class="text-sm font-bold text-white flex items-center gap-2">
+          <span class="text-indigo-400 font-mono">❄</span> Declarative Flake Preview
+        </h3>
+        <p class="text-[11px] text-slate-400 font-mono mt-0.5" id="flake-file-path">/etc/nixos/flake.nix</p>
+      </div>
+      <button onclick="toggleFlakeDrawer()" class="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white">
+        ✕
+      </button>
+    </div>
+
+    <div class="p-4 flex-1 overflow-y-auto space-y-4">
+      <div class="flex items-center justify-between text-xs text-slate-400">
+        <span>Staged Modules &amp; Packages</span>
+        <button onclick="copyFlakeCode()" class="text-indigo-400 hover:text-indigo-300 font-mono text-[11px]">Copy Nix Config</button>
+      </div>
+
+      <pre id="flake-code-preview" class="bg-[#080a0f] border border-slate-800/90 rounded-xl p-4 text-xs font-mono text-slate-300 overflow-x-auto leading-relaxed"></pre>
+    </div>
+
+    <div class="p-4 border-t border-slate-800 bg-[#121622] flex items-center justify-between gap-3">
+      <span class="text-[11px] text-slate-400 font-mono">Atomic Generation #43 ready</span>
+      <button onclick="toggleFlakeDrawer(); runRebuildSwitch();" class="bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold px-4 py-2 rounded-xl transition">
+        Commit &amp; Switch
+      </button>
+    </div>
+  </div>
+
+  <!-- BOTTOM COLLAPSIBLE RUST IPC / PTY TERMINAL DRAWER -->
+  <section id="terminal-drawer" class="fixed bottom-0 left-0 right-0 h-60 bg-[#080a0f]/95 backdrop-blur-md border-t border-slate-800 z-40 flex flex-col transition-all duration-200">
+    <!-- Terminal Header -->
+    <div class="h-9 px-4 bg-[#111520] border-b border-slate-800/80 flex items-center justify-between select-none">
+      <div class="flex items-center gap-3">
+        <div class="flex items-center gap-1.5">
+          <span class="w-2.5 h-2.5 rounded-full bg-rose-500/80"></span>
+          <span class="w-2.5 h-2.5 rounded-full bg-amber-500/80"></span>
+          <span class="w-2.5 h-2.5 rounded-full bg-emerald-500/80"></span>
+        </div>
+        <span class="text-[11px] font-mono font-semibold text-slate-300">TAURI-IPC :: RUST ENGINE &amp; NIX DAEMON</span>
+        <span id="term-scope-indicator" class="text-[10px] font-mono px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/20">SCOPE: OS</span>
+      </div>
+      <div class="flex items-center gap-2">
+        <button onclick="clearTerminal()" class="text-[11px] font-mono text-slate-400 hover:text-white px-2 py-0.5 rounded bg-slate-800/70">Clear</button>
+        <button onclick="toggleTerminal()" id="term-toggle-btn" class="text-[11px] font-mono text-slate-300 hover:text-white px-2 py-0.5 rounded bg-slate-800">▼ Minimize</button>
+      </div>
+    </div>
+
+    <!-- Terminal Output Stream -->
+    <div id="terminal-output" class="flex-1 p-3 overflow-y-auto font-mono text-xs space-y-1 text-slate-300">
+      <div class="text-emerald-400">● [tauri-core] Identified host identity: <span class="text-white font-semibold">homelab-server-01</span> (flake: <span class="text-cyan-400">/etc/nixos#homelab-server-01</span>)</div>
+      <div class="text-slate-500">Type 'help', 'whoami', 'nix flake check', 'ventoy list', or switch Node ID in top bar to load that machine's declarative closure.</div>
+    </div>
+
+    <!-- Interactive CLI Input -->
+    <form onsubmit="handleTerminalCommand(event)" class="h-9 px-3 bg-[#0c0f17] border-t border-slate-800/80 flex items-center gap-2">
+      <span id="terminal-prompt" class="text-xs font-mono text-cyan-400 font-semibold">nixforge@homelab-server-01:~$</span>
+      <input id="terminal-input" type="text" autocomplete="off" placeholder="Enter command (e.g., help, whoami, status, ventoy list, switch)..." class="flex-1 bg-transparent text-xs font-mono text-slate-200 focus:outline-none" />
+    </form>
+  </section>
+
+  <!-- TOAST NOTIFICATION -->
+  <div id="toast" class="fixed top-20 right-6 z-50 hidden bg-[#161b29] border border-indigo-500/40 text-slate-200 text-xs px-4 py-2.5 rounded-xl shadow-xl font-mono"></div>
+
+  <script>
+    // ==========================================
+    // MACHINE PROFILES (SELF-IDENTIFICATION)
+    // ==========================================
+    const machineProfiles = {
+      'admin-custom': {
+        hostname: 'admin-custom',
+        arch: 'multi-arch',
+        role: 'Admin • Custom Install (All Catalog)',
+        flakeRef: '/etc/nixos#custom-node',
+        isAdmin: true,
+        defaultLevel: 'SYSTEM',
+        defaultCategory: 'HM',
+        declaredIds: []
+      },
+      'homelab-server-01': {
+        hostname: 'homelab-server-01',
+        arch: 'x86_64-linux',
+        role: 'Home Lab Core Server',
+        flakeRef: '/etc/nixos#homelab-server-01',
+        isAdmin: false,
+        defaultLevel: 'USER',
+        defaultCategory: 'Containers',
+        declaredIds: [
+          'sys-systemd-boot',
+          'sys-tailscale',
+          'hm-net-wireguard-ssh',
+          'hm-net-proxy-doh',
+          'iso-nixos-minimal',
+          'iso-proxmox-ve',
+          'usr-cnt-podman',
+          'usr-cnt-traefik',
+          'usr-cnt-immich',
+          'usr-cnt-jellyfin',
+          'usr-cnt-homeassistant',
+          'usr-cnt-adguard',
+          'usr-cnt-vaultwarden',
+          'usr-cnt-postgres',
+          'usr-cli-k9s',
+          'usr-cli-gh-jq'
+        ]
+      },
+      'workstation-ryzen': {
+        hostname: 'workstation-ryzen',
+        arch: 'x86_64-linux',
+        role: 'Developer Desktop Workstation',
+        flakeRef: '/etc/nixos#workstation-ryzen',
+        isAdmin: false,
+        defaultLevel: 'USER',
+        defaultCategory: 'Desktop Apps',
+        declaredIds: [
+          'sys-systemd-boot',
+          'sys-waydroid',
+          'sys-cuda-vulkan',
+          'hm-dotfiles-git',
+          'hm-zsh-starship',
+          'hm-xdg-wayland',
+          'hm-net-nm-applet',
+          'hm-net-wireguard-ssh',
+          'iso-nixos-minimal',
+          'usr-lib-openssl',
+          'usr-lib-webkitgtk',
+          'usr-cnt-podman',
+          'usr-cnt-distrobox',
+          'usr-app-zed',
+          'usr-app-obsidian',
+          'usr-app-alacritty',
+          'usr-cli-rust-tools',
+          'usr-cli-gh-jq'
+        ]
+      },
+      'edge-nas-arm64': {
+        hostname: 'edge-nas-arm64',
+        arch: 'aarch64-linux',
+        role: 'ARM64 Storage & DNS Appliance',
+        flakeRef: '/etc/nixos#edge-nas-arm64',
+        isAdmin: false,
+        defaultLevel: 'SYSTEM',
+        defaultCategory: 'OS',
+        declaredIds: [
+          'sys-systemd-boot',
+          'sys-tailscale',
+          'hm-net-proxy-doh',
+          'iso-talos-k8s',
+          'usr-cnt-podman',
+          'usr-cnt-adguard',
+          'usr-cnt-nextcloud',
+          'usr-cnt-grafana',
+          'usr-cli-rust-tools'
+        ]
+      }
+    };
+
+    let activeProfileKey = 'homelab-server-01';
+    let activeLevel = 'USER';
+    let activeCategory = 'Containers';
+    let terminalMinimized = false;
+
+    const catalogItems = [
+      // ==========================================
+      // A) SYSTEM -> OS (ROOT / KERNEL / DAEMONS)
+      // ==========================================
+      {
+        id: 'sys-systemd-boot',
+        level: 'SYSTEM',
+        category: 'OS',
+        name: 'Systemd-Boot + Linux 6.12 LTS + ZFS',
+        attr: 'boot.loader.systemd-boot.enable = true; boot.supportedFilesystems = [ "zfs" ];',
+        version: '6.12.8',
+        icon: '🐧',
+        desc: 'Atomic UEFI boot entries, ZFS root snapshots, and rollback-ready kernel generations.',
+        installed: true,
+        staged: true
+      },
+      {
+        id: 'sys-tailscale',
+        level: 'SYSTEM',
+        category: 'OS',
+        name: 'Tailscale Mesh VPN + Host Firewall',
+        attr: 'services.tailscale.enable = true; networking.nftables.enable = true;',
+        version: '1.78.1',
+        icon: '🔒',
+        desc: 'System-level WireGuard mesh daemon, nftables ruleset, and magic DNS routing.',
+        installed: true,
+        staged: true
+      },
+      {
+        id: 'sys-waydroid',
+        level: 'SYSTEM',
+        category: 'OS',
+        name: 'Waydroid Android Container Runtime (LXC)',
+        attr: 'virtualisation.waydroid.enable = true;',
+        version: '1.4.3',
+        icon: '🤖',
+        desc: 'Kernel binder/ashmem modules enabling native Android APK execution on Linux.',
+        installed: false,
+        staged: false
+      },
+      {
+        id: 'sys-cuda-vulkan',
+        level: 'SYSTEM',
+        category: 'OS',
+        name: 'NVIDIA CUDA / Vulkan GPU Hardware Stack',
+        attr: 'hardware.graphics.enable = true; services.xserver.videoDrivers = [ "nvidia" ];',
+        version: '565.77',
+        icon: '🎮',
+        desc: 'Proprietary/Open GPU kernel drivers and container toolkit passthrough for AI & transcoding.',
+        installed: false,
+        staged: false
+      },
+
+      // ==========================================
+      // A) SYSTEM -> HOME-MANAGER (DOTFILES & NETWORK)
+      // ==========================================
+      {
+        id: 'hm-net-nm-applet',
+        level: 'SYSTEM',
+        category: 'HM',
+        name: 'NetworkManager Applet + Wi-Fi / VPN Profiles',
+        attr: 'services.network-manager-applet.enable = true; services.blueman-applet.enable = true;',
+        version: '1.36.0',
+        icon: '🌐',
+        desc: 'User-session NetworkManager tray, declarative Wi-Fi/OpenVPN profiles, and Bluetooth PAN.',
+        installed: false,
+        staged: false
+      },
+      {
+        id: 'hm-net-wireguard-ssh',
+        level: 'SYSTEM',
+        category: 'HM',
+        name: 'User Network: SSH Bastion, ProxyJump & WireGuard',
+        attr: 'programs.ssh = { enable = true; matchBlocks."homelab-*".proxyJump = "bastion"; };',
+        version: '9.9p1',
+        icon: '🛰️',
+        desc: 'Declarative ~/.ssh/config routing, ControlMaster multiplexing, and user-space WireGuard tunnels.',
+        installed: true,
+        staged: true
+      },
+      {
+        id: 'hm-net-proxy-doh',
+        level: 'SYSTEM',
+        category: 'HM',
+        name: 'User Proxy, Cloudflared Tunnels & mDNS Tools',
+        attr: 'home.packages = [ pkgs.cloudflared pkgs.proxychains-ng pkgs.tailscale-systray ];',
+        version: '2026.11',
+        icon: '🔀',
+        desc: 'Zero-trust user ingress tunnels, SOCKS5/HTTP proxy chains, and local Tailscale systray control.',
+        installed: true,
+        staged: true
+      },
+      {
+        id: 'hm-dotfiles-git',
+        level: 'SYSTEM',
+        category: 'HM',
+        name: 'Git + SSH Agent + GPG Signing',
+        attr: 'programs.git = { enable = true; signing.signByDefault = true; };',
+        version: '2.47.1',
+        icon: '🔐',
+        desc: 'Declarative ~/.gitconfig, SSH multiplexing sockets, and hardware key signing.',
+        installed: false,
+        staged: false
+      },
+      {
+        id: 'hm-zsh-starship',
+        level: 'SYSTEM',
+        category: 'HM',
+        name: 'Zsh + Starship + Direnv Integration',
+        attr: 'programs.zsh.enable = true; programs.direnv.nix-direnv.enable = true;',
+        version: '5.9',
+        icon: '🐚',
+        desc: 'User shell environment with automatic per-directory Nix flake activation.',
+        installed: false,
+        staged: false
+      },
+      {
+        id: 'hm-xdg-wayland',
+        level: 'SYSTEM',
+        category: 'HM',
+        name: 'XDG Portals, GTK/Qt Theme & Fonts',
+        attr: 'xdg.enable = true; fonts.fontconfig.enable = true;',
+        version: '26.05',
+        icon: '🎨',
+        desc: 'Consistent user-level dark themes, JetBrains Mono fonts, and XDG MIME associations.',
+        installed: false,
+        staged: false
+      },
+
+      // ==========================================
+      // A) SYSTEM LEVEL -> VENTOY & BOOT ISOs
+      // ==========================================
+      {
+        id: 'iso-nixos-minimal',
+        level: 'SYSTEM',
+        category: 'VENTOY',
+        name: 'NixOS 26.05 Minimal Rescue & Installer',
+        attr: 'boot.ventoy.isos."nixos-26.05-x86_64.iso" (1.1 GB)',
+        version: '26.05',
+        icon: '❄️',
+        desc: 'Bootable NixOS installer pinned to /dev/nvme1n1p1 Ventoy exFAT partition.',
+        installed: true,
+        staged: true
+      },
+      {
+        id: 'iso-talos-k8s',
+        level: 'SYSTEM',
+        category: 'VENTOY',
+        name: 'Talos Linux Immutable Kubernetes ISO',
+        attr: 'boot.ventoy.isos."talos-amd64-v1.9.iso" (118 MB)',
+        version: 'v1.9.0',
+        icon: '🛡️',
+        desc: 'API-driven, zero-SSH immutable Kubernetes OS image ready for USB or PXE netboot.',
+        installed: false,
+        staged: false
+      },
+      {
+        id: 'iso-proxmox-ve',
+        level: 'SYSTEM',
+        category: 'VENTOY',
+        name: 'Proxmox VE 8.3 Bare-Metal Hypervisor',
+        attr: 'boot.ventoy.isos."proxmox-ve_8.3-1.iso" (1.4 GB)',
+        version: '8.3-1',
+        icon: '🖥️',
+        desc: 'Type-1 KVM/LXC virtualization ISO verified via SHA-256 on Ventoy pool.',
+        installed: true,
+        staged: true
+      },
+
+      // ==========================================
+      // B) USER LEVEL -> LIBRARIES
+      // ==========================================
+      {
+        id: 'usr-lib-openssl',
+        level: 'USER',
+        category: 'Libraries',
+        name: 'OpenSSL 3 + pkg-config + LLVM/Clang',
+        attr: 'pkgs.openssl.dev pkgs.pkg-config pkgs.llvmPackages.clang',
+        version: '3.3.2',
+        icon: '🧬',
+        desc: 'Reproducible C/Rust headers and linker paths isolated from host /usr/lib.',
+        installed: false,
+        staged: false
+      },
+      {
+        id: 'usr-lib-webkitgtk',
+        level: 'USER',
+        category: 'Libraries',
+        name: 'WebKitGTK 4.1 + GTK3 + libsoup3',
+        attr: 'pkgs.webkitgtk_4_1 pkgs.gtk3 pkgs.libsoup_3',
+        version: '2.46.4',
+        icon: '🧱',
+        desc: 'Native webview & C shared libraries required to compile and run Tauri 2 apps.',
+        installed: false,
+        staged: false
+      },
+      {
+        id: 'usr-lib-sqlite-duckdb',
+        level: 'USER',
+        category: 'Libraries',
+        name: 'SQLite3 + DuckDB Embedded C Libraries',
+        attr: 'pkgs.sqlite.dev pkgs.duckdb',
+        version: '1.1.3',
+        icon: '🗄️',
+        desc: 'Embedded analytical and transactional database libraries with C/Rust bindings.',
+        installed: false,
+        staged: false
+      },
+
+      // ==========================================
+      // B) USER LEVEL -> CONTAINERS (HOME LAB SOLUTIONS)
+      // ==========================================
+      {
+        id: 'usr-cnt-podman',
+        level: 'USER',
+        category: 'Containers',
+        name: 'Rootless Podman + Quadlet User Units',
+        attr: 'services.podman.enable = true; pkgs.podman-compose',
+        version: '5.3.1',
+        icon: '🦭',
+        desc: 'Daemonless, rootless OCI container runtime managed declaratively via systemd --user Quadlets.',
+        installed: true,
+        staged: true
+      },
+      {
+        id: 'usr-cnt-traefik',
+        level: 'USER',
+        category: 'Containers',
+        name: 'Traefik Reverse Proxy + Let’s Encrypt TLS',
+        attr: 'virtualisation.oci-containers.containers.traefik = { image = "traefik:v3.2"; };',
+        version: '3.2.3',
+        icon: '🚦',
+        desc: 'Automatic service discovery, wildcard SSL certificates, and HTTP/3 routing for home lab services.',
+        installed: true,
+        staged: true
+      },
+      {
+        id: 'usr-cnt-immich',
+        level: 'USER',
+        category: 'Containers',
+        name: 'Immich Self-Hosted Photo & Video Backup',
+        attr: 'oci://ghcr.io/immich-app/immich-server:release',
+        version: '1.123.0',
+        icon: '📸',
+        desc: 'High-performance Google Photos replacement with ML facial recognition & hardware transcoding.',
+        installed: true,
+        staged: true
+      },
+      {
+        id: 'usr-cnt-jellyfin',
+        level: 'USER',
+        category: 'Containers',
+        name: 'Jellyfin 4K HDR Media Server (VAAPI/NVENC)',
+        attr: 'oci://ghcr.io/jellyfin/jellyfin:10.10.3',
+        version: '10.10.3',
+        icon: '🎬',
+        desc: 'Open-source media streaming server with /dev/dri GPU hardware transcoding passthrough.',
+        installed: true,
+        staged: true
+      },
+      {
+        id: 'usr-cnt-homeassistant',
+        level: 'USER',
+        category: 'Containers',
+        name: 'Home Assistant + Matter & Zigbee2MQTT',
+        attr: 'oci://ghcr.io/home-assistant/home-assistant:stable',
+        version: '2026.12',
+        icon: '🏡',
+        desc: 'Local-first smart home automation hub with USB Zigbee coordinator passthrough.',
+        installed: true,
+        staged: true
+      },
+      {
+        id: 'usr-cnt-adguard',
+        level: 'USER',
+        category: 'Containers',
+        name: 'AdGuard Home DNS Sinkhole & DoH/DoQ',
+        attr: 'oci://docker.io/adguard/adguardhome:v0.107.55',
+        version: '0.107.55',
+        icon: '🛡️',
+        desc: 'Network-wide ad/tracker blocking DNS server with DNS-over-HTTPS and local split-DNS rewrites.',
+        installed: true,
+        staged: true
+      },
+      {
+        id: 'usr-cnt-vaultwarden',
+        level: 'USER',
+        category: 'Containers',
+        name: 'Vaultwarden (Bitwarden-Compatible Vault)',
+        attr: 'oci://docker.io/vaultwarden/server:1.32.7',
+        version: '1.32.7',
+        icon: '🔑',
+        desc: 'Lightweight Rust implementation of the Bitwarden server API with WebAuthn & passkey support.',
+        installed: true,
+        staged: true
+      },
+      {
+        id: 'usr-cnt-nextcloud',
+        level: 'USER',
+        category: 'Containers',
+        name: 'Nextcloud AIO (Files, CalDAV & Collabora)',
+        attr: 'oci://ghcr.io/nextcloud-releases/all-in-one:latest',
+        version: '30.0.4',
+        icon: '☁️',
+        desc: 'Self-hosted cloud drive, calendar/contacts sync, and collaborative office suite.',
+        installed: false,
+        staged: false
+      },
+      {
+        id: 'usr-cnt-grafana',
+        level: 'USER',
+        category: 'Containers',
+        name: 'Prometheus + Grafana + Node Exporter Stack',
+        attr: 'oci://docker.io/grafana/grafana-oss:11.4.0',
+        version: '11.4.0',
+        icon: '📊',
+        desc: 'Real-time ZFS pool telemetry, container CPU/RAM metrics, and alerting dashboards.',
+        installed: false,
+        staged: false
+      },
+      {
+        id: 'usr-cnt-postgres',
+        level: 'USER',
+        category: 'Containers',
+        name: 'PostgreSQL 17 + pgvector OCI Container',
+        attr: 'oci://ghcr.io/pgvector/pgvector:pg17',
+        version: '17.2',
+        icon: '🐘',
+        desc: 'Shared transactional & vector database container backing Immich, Nextcloud, and custom apps.',
+        installed: true,
+        staged: true
+      },
+      {
+        id: 'usr-cnt-distrobox',
+        level: 'USER',
+        category: 'Containers',
+        name: 'Distrobox (Arch / Ubuntu Dev Sandboxes)',
+        attr: 'pkgs.distrobox',
+        version: '1.8.1',
+        icon: '📦',
+        desc: 'Run mutable Ubuntu or Arch user-space containers tightly integrated with $HOME.',
+        installed: false,
+        staged: false
+      },
+
+      // ==========================================
+      // B) USER LEVEL -> DESKTOP APPS
+      // ==========================================
+      {
+        id: 'usr-app-zed',
+        level: 'USER',
+        category: 'Desktop Apps',
+        name: 'Zed Code Editor',
+        attr: 'pkgs.zed-editor',
+        version: '0.168.2',
+        icon: '⚡',
+        desc: 'High-performance GPU-rendered code editor with native Rust & Nix LSP support.',
+        installed: true,
+        staged: true
+      },
+      {
+        id: 'usr-app-obsidian',
+        level: 'USER',
+        category: 'Desktop Apps',
+        name: 'Obsidian Knowledge Base',
+        attr: 'pkgs.obsidian',
+        version: '1.7.7',
+        icon: '💎',
+        desc: 'Local-first Markdown graph workspace synced declaratively in user profile.',
+        installed: true,
+        staged: false
+      },
+      {
+        id: 'usr-app-alacritty',
+        level: 'USER',
+        category: 'Desktop Apps',
+        name: 'Alacritty GPU Terminal Emulator',
+        attr: 'programs.alacritty.enable = true;',
+        version: '0.14.0',
+        icon: '⬛',
+        desc: 'OpenGL-accelerated terminal emulator configured via declarative TOML.',
+        installed: false,
+        staged: false
+      },
+
+      // ==========================================
+      // B) USER LEVEL -> CLIs
+      // ==========================================
+      {
+        id: 'usr-cli-rust-tools',
+        level: 'USER',
+        category: 'CLIs',
+        name: 'Ripgrep + fd + eza + bat + zoxide',
+        attr: 'pkgs.ripgrep pkgs.fd pkgs.eza pkgs.bat pkgs.zoxide',
+        version: '2026.12',
+        icon: '🦀',
+        desc: 'Modern Rust command-line replacements for grep, find, ls, cat, and cd.',
+        installed: true,
+        staged: true
+      },
+      {
+        id: 'usr-cli-k9s',
+        level: 'USER',
+        category: 'CLIs',
+        name: 'K9s + Kubectl + Helm CLI',
+        attr: 'programs.k9s.enable = true; pkgs.kubectl pkgs.kubernetes-helm',
+        version: '0.32.7',
+        icon: '☸️',
+        desc: 'Terminal UI and CLI toolkit for inspecting and managing Kubernetes clusters.',
+        installed: false,
+        staged: false
+      },
+      {
+        id: 'usr-cli-gh-jq',
+        level: 'USER',
+        category: 'CLIs',
+        name: 'GitHub CLI (gh) + jq + yq',
+        attr: 'programs.gh.enable = true; pkgs.jq pkgs.yq-go',
+        version: '2.63.2',
+        icon: '🔧',
+        desc: 'GitHub workflow automation and JSON/YAML stream processors for shell scripts.',
+        installed: true,
+        staged: false
+      },
+
+      // ==========================================
+      // C) WORKFLOW -> REPOS, COMMITS, ACTIONS, RELEASES (FULL LIST)
+      // ==========================================
+      {
+        id: 'wf-repo-main',
+        level: 'WORKFLOW',
+        category: 'Repos',
+        name: 'nixforge-infra / homelab-flake',
+        attr: 'git+ssh://git@github.com/nixforge/homelab-flake.git?ref=main',
+        version: 'main',
+        icon: '📁',
+        desc: 'Primary declarative NixOS + Home-Manager monorepo defining all desktop, server, and ARM64 nodes.',
+        installed: true,
+        staged: true
+      },
+      {
+        id: 'wf-repo-quadlets',
+        level: 'WORKFLOW',
+        category: 'Repos',
+        name: 'nixforge-infra / podman-quadlets',
+        attr: 'git+ssh://git@github.com/nixforge/podman-quadlets.git?ref=main',
+        version: 'main',
+        icon: '📁',
+        desc: 'Rootless OCI container definitions for Immich, Jellyfin, Traefik, Vaultwarden, and Home Assistant.',
+        installed: true,
+        staged: false
+      },
+      {
+        id: 'wf-repo-ventoy',
+        level: 'WORKFLOW',
+        category: 'Repos',
+        name: 'nixforge-infra / ventoy-iso-manifests',
+        attr: 'git+https://github.com/nixforge/ventoy-iso-manifests.git',
+        version: 'main',
+        icon: '📁',
+        desc: 'Pinned SHA-256 ISO checksums and PXE netboot templates for bare-metal provisioning.',
+        installed: true,
+        staged: false
+      },
+      {
+        id: 'wf-commit-1',
+        level: 'WORKFLOW',
+        category: 'Commits',
+        name: 'feat(hm): wireguard + ssh proxyJump network profiles',
+        attr: 'commit a8f31c2 • author: admin • 14m ago',
+        version: 'a8f31c2',
+        icon: '🔀',
+        desc: 'Added declarative Home-Manager network modules for SSH bastions, cloudflared, and nm-applet.',
+        installed: true,
+        staged: true
+      },
+      {
+        id: 'wf-commit-2',
+        level: 'WORKFLOW',
+        category: 'Commits',
+        name: 'chore(containers): bump immich v1.123 & traefik v3.2.3',
+        attr: 'commit 7e9b401 • author: renovate-bot • 2h ago',
+        version: '7e9b401',
+        icon: '🔀',
+        desc: 'Automated OCI digest update with verified healthcheck smoke tests on homelab-server-01.',
+        installed: true,
+        staged: false
+      },
+      {
+        id: 'wf-commit-3',
+        level: 'WORKFLOW',
+        category: 'Commits',
+        name: 'fix(ventoy): verify talos v1.9.0 sha256 manifest',
+        attr: 'commit 4c1d88a • author: admin • 1d ago',
+        version: '4c1d88a',
+        icon: '🔀',
+        desc: 'Updated Talos Linux immutable Kubernetes ISO hash and UEFI Ventoy partition sync hook.',
+        installed: true,
+        staged: false
+      },
+      {
+        id: 'wf-action-check',
+        level: 'WORKFLOW',
+        category: 'Actions',
+        name: 'CI: nix flake check --all-systems',
+        attr: '.github/workflows/flake-check.yml • Passed (1m 42s)',
+        version: 'run #418',
+        icon: '⚡',
+        desc: 'Evaluates all NixOS & Home-Manager closures across x86_64-linux and aarch64-linux.',
+        installed: true,
+        staged: false
+      },
+      {
+        id: 'wf-action-deploy',
+        level: 'WORKFLOW',
+        category: 'Actions',
+        name: 'CD: Deploy homelab-server-01 via Colmena',
+        attr: '.github/workflows/deploy-homelab.yml • Success (2m 11s)',
+        version: 'run #192',
+        icon: '⚡',
+        desc: 'Pushes signed Nix store closures to homelab-server-01 and activates Generation #42.',
+        installed: true,
+        staged: false
+      },
+      {
+        id: 'wf-action-arm64',
+        level: 'WORKFLOW',
+        category: 'Actions',
+        name: 'Build: Cross-Compile edge-nas-arm64 SD Image',
+        attr: '.github/workflows/build-arm64.yml • Queued',
+        version: 'run #87',
+        icon: '⚡',
+        desc: 'Builds compressed raw ARM64 image via binfmt_misc and uploads artifact to release bucket.',
+        installed: false,
+        staged: false
+      },
+      {
+        id: 'wf-rel-240',
+        level: 'WORKFLOW',
+        category: 'Releases',
+        name: 'v2.4.0 — Homelab 2026.12 Declarative Snapshot',
+        attr: 'tag: v2.4.0 • 14 signed closures • Latest',
+        version: '2.4.0',
+        icon: '🏷️',
+        desc: 'Includes Home-Manager network stack, Immich 1.123, Jellyfin 10.10.3, and Admin custom install mode.',
+        installed: true,
+        staged: true
+      },
+      {
+        id: 'wf-rel-232',
+        level: 'WORKFLOW',
+        category: 'Releases',
+        name: 'v2.3.2 — Kernel 6.12 LTS + ZFS Snapshot Hotfix',
+        attr: 'tag: v2.3.2 • 12 signed closures • Stable',
+        version: '2.3.2',
+        icon: '🏷️',
+        desc: 'Pins Linux 6.12.8 LTS and fixes ZFS rollback mount ordering on systemd-boot.',
+        installed: false,
+        staged: false
+      },
+      {
+        id: 'wf-rel-230',
+        level: 'WORKFLOW',
+        category: 'Releases',
+        name: 'v2.3.0 — Ventoy Multi-Boot & PXE Netboot',
+        attr: 'tag: v2.3.0 • 11 signed closures • Archived',
+        version: '2.3.0',
+        icon: '🏷️',
+        desc: 'Introduced declarative Ventoy ISO pool management and QEMU boot testing.',
+        installed: false,
+        staged: false
+      }
+    ];
+
+    // ==========================================
+    // SELF-IDENTIFYING PROFILE SWITCHER
+    // ==========================================
+    function switchMachineProfile(profileKey) {
+      const profile = machineProfiles[profileKey];
+      if (!profile) return;
+      activeProfileKey = profileKey;
+
+      const filterCheckbox = document.getElementById('filter-profile-only');
+      const filterText = document.getElementById('filter-profile-text');
+
+      if (profile.isAdmin) {
+        // Admin mode: show full catalog for custom install
+        if (filterCheckbox) {
+          filterCheckbox.checked = false;
+          filterCheckbox.disabled = true;
+        }
+        if (filterText) filterText.textContent = 'Admin Mode: Full Catalog';
+      } else {
+        if (filterCheckbox) filterCheckbox.disabled = false;
+        if (filterText) filterText.textContent = "Only Node's Declared List";
+
+        // Apply this node's declarative list onto System & User catalogItems
+        catalogItems.forEach(item => {
+          if (item.level !== 'WORKFLOW') {
+            const isDeclared = profile.declaredIds.includes(item.id);
+            item.installed = isDeclared;
+            item.staged = isDeclared;
+          }
+        });
+      }
+
+      // Update UI identity indicators
+      document.getElementById('terminal-prompt').textContent = `nixforge@${profile.hostname}:~$`;
+      document.getElementById('flake-file-path').textContent = profile.flakeRef;
+
+      // Switch to the profile's primary default view
+      activeLevel = profile.defaultLevel;
+      activeCategory = profile.defaultCategory;
+      updateNavStyles();
+
+      if (profile.isAdmin) {
+        logTerminal(`[identity] Switched to ADMIN mode — displaying full catalog across A) System, B) User & C) Workflow for custom install.`, 'text-amber-400');
+      } else {
+        logTerminal(`[identity] Host self-identified as '${profile.hostname}' (${profile.arch} • ${profile.role})`, 'text-emerald-400');
+        logTerminal(`[flake] Loaded ${profile.declaredIds.length} declared modules/containers from ${profile.flakeRef}`, 'text-cyan-400');
+      }
+
+      renderTable();
+      updateFlakePreview();
+      showToast(profile.isAdmin ? 'Admin Mode: Full Custom Install Catalog' : `Active Node Identity: ${profile.hostname}`);
+    }
+
+    // ==========================================
+    // ROW A (SYSTEM), ROW B (USER), ROW C (WORKFLOW)
+    // ==========================================
+    function selectSystemTab(cat) {
+      activeLevel = 'SYSTEM';
+      activeCategory = cat;
+      updateNavStyles();
+      logTerminal(`[nav:A-System] Switched to System -> ${cat}`, 'text-indigo-400');
+      renderTable();
+      updateFlakePreview();
+    }
+
+    function selectUserTab(cat) {
+      activeLevel = 'USER';
+      activeCategory = cat;
+      updateNavStyles();
+      logTerminal(`[nav:B-User] Switched to User -> ${cat}`, 'text-cyan-400');
+      renderTable();
+      updateFlakePreview();
+    }
+
+    function selectWorkflowTab(cat) {
+      activeLevel = 'WORKFLOW';
+      activeCategory = cat;
+      updateNavStyles();
+      logTerminal(`[nav:C-Workflow] Switched to Workflow -> ${cat === 'ALL' ? 'Full List (Repos, Commits, Actions, Releases)' : cat}`, 'text-amber-400');
+      renderTable();
+    }
+
+    function updateNavStyles() {
+      // Reset all nav pills across all 3 rows
+      document.querySelectorAll('.nav-pill').forEach(btn => {
+        btn.className = 'nav-pill px-3 py-1 rounded-lg text-xs font-medium transition whitespace-nowrap text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 border border-transparent';
+      });
+
+      const termScope = document.getElementById('term-scope-indicator');
+
+      if (activeLevel === 'SYSTEM') {
+        const el = document.getElementById(`tab-sys-${activeCategory}`);
+        if (el) {
+          el.className = 'nav-pill px-3 py-1 rounded-lg text-xs font-semibold transition whitespace-nowrap bg-indigo-600 text-white shadow-sm shadow-indigo-950 border border-indigo-400/30';
+        }
+        if (termScope) termScope.textContent = `A) SYSTEM :: ${activeCategory}`;
+      } else if (activeLevel === 'USER') {
+        const el = document.getElementById(`tab-usr-${activeCategory}`);
+        if (el) {
+          el.className = 'nav-pill px-3 py-1 rounded-lg text-xs font-semibold transition whitespace-nowrap bg-cyan-600 text-white shadow-sm shadow-cyan-950 border border-cyan-400/30';
+        }
+        if (termScope) termScope.textContent = `B) USER :: ${activeCategory}`;
+      } else if (activeLevel === 'WORKFLOW') {
+        const el = document.getElementById(`tab-wf-${activeCategory}`);
+        if (el) {
+          el.className = 'nav-pill px-3 py-1 rounded-lg text-xs font-semibold transition whitespace-nowrap bg-amber-600 text-white shadow-sm shadow-amber-950 border border-amber-400/30';
+        }
+        if (termScope) termScope.textContent = `C) WORKFLOW :: ${activeCategory === 'ALL' ? 'FULL LIST' : activeCategory}`;
+      }
+    }
+
+    // ==========================================
+    // RENDER STRUCTURED TABLE UI
+    // ==========================================
+    function renderTable() {
+      const tbody = document.getElementById('catalog-table-body');
+      const query = (document.getElementById('search-input')?.value || '').toLowerCase();
+      const onlyDeclared = document.getElementById('filter-profile-only')?.checked || false;
+      const profile = machineProfiles[activeProfileKey];
+
+      // Update Context Header & Action Buttons
+      const badge = document.getElementById('header-level-badge');
+      const profilePill = document.getElementById('header-profile-pill');
+      const title = document.getElementById('header-title');
+      const subtitle = document.getElementById('header-subtitle');
+      const rebuildLabel = document.getElementById('rebuild-btn-label');
+      const qemuBtn = document.getElementById('qemu-btn');
+
+      profilePill.textContent = profile.isAdmin
+        ? 'ADMIN MODE • ALL CATALOG (CUSTOM INSTALL)'
+        : `NODE: ${profile.hostname} (${profile.arch})`;
+      profilePill.className = profile.isAdmin
+        ? 'px-2 py-0.5 rounded text-[11px] font-mono bg-amber-500/15 text-amber-300 border border-amber-500/40'
+        : 'px-2 py-0.5 rounded text-[11px] font-mono bg-emerald-500/10 text-emerald-300 border border-emerald-500/30';
+
+      if (activeLevel === 'SYSTEM') {
+        badge.textContent = `A) SYSTEM • ${activeCategory}`;
+        badge.className = 'px-2 py-0.5 rounded text-[11px] font-mono font-semibold uppercase tracking-wider bg-indigo-500/15 text-indigo-300 border border-indigo-500/30';
+
+        if (activeCategory === 'OS') {
+          title.textContent = `OS System Configuration (${profile.flakeRef})`;
+          subtitle.textContent = 'Kernel modules, bootloaders, system daemons, and hardware drivers requiring root closure.';
+          rebuildLabel.textContent = `Rebuild #${profile.hostname}`;
+          qemuBtn.classList.add('hidden');
+        } else if (activeCategory === 'HM') {
+          title.textContent = 'Home-Manager Profile & Network (~/.config/home-manager/home.nix)';
+          subtitle.textContent = 'Declarative user networking (WireGuard, SSH Bastion, NetworkManager, Cloudflared), dotfiles, shells, and XDG portals.';
+          rebuildLabel.textContent = 'Apply home-manager switch';
+          qemuBtn.classList.add('hidden');
+        } else if (activeCategory === 'VENTOY') {
+          title.textContent = 'Ventoy Multi-Boot Pool (/dev/nvme1n1p1 • 42.8 GB Free)';
+          subtitle.textContent = 'Pin raw bootable OS ISOs directly to UEFI/PXE Ventoy storage without reformatting.';
+          rebuildLabel.textContent = 'Sync Ventoy Partition';
+          qemuBtn.classList.remove('hidden');
+        }
+      } else if (activeLevel === 'USER') {
+        badge.textContent = `B) USER • ${activeCategory}`;
+        badge.className = 'px-2 py-0.5 rounded text-[11px] font-mono font-semibold uppercase tracking-wider bg-cyan-500/15 text-cyan-300 border border-cyan-500/30';
+        title.textContent = `User Workspace — ${activeCategory}`;
+        subtitle.textContent = `Rootless user-scoped ${activeCategory.toLowerCase()} managed via Nix profile or OCI Quadlets.`;
+        rebuildLabel.textContent = `Switch #${profile.hostname}`;
+        qemuBtn.classList.add('hidden');
+      } else if (activeLevel === 'WORKFLOW') {
+        badge.textContent = `C) WORKFLOW • ${activeCategory === 'ALL' ? 'FULL LIST' : activeCategory}`;
+        badge.className = 'px-2 py-0.5 rounded text-[11px] font-mono font-semibold uppercase tracking-wider bg-amber-500/15 text-amber-300 border border-amber-500/30';
+        title.textContent = activeCategory === 'ALL'
+          ? 'GitOps Workflow — Full List (Repos, Commits, Actions & Releases)'
+          : `GitOps Workflow — ${activeCategory}`;
+        subtitle.textContent = 'Track declarative flake repositories, signed commits, CI/CD evaluation pipelines, and pinned releases.';
+        rebuildLabel.textContent = 'Run Flake Check';
+        qemuBtn.classList.add('hidden');
+      }
+
+      // Filter Items
+      const filtered = catalogItems.filter(item => {
+        const matchesTab =
+          activeLevel === 'WORKFLOW'
+            ? item.level === 'WORKFLOW' && (activeCategory === 'ALL' || item.category === activeCategory)
+            : item.level === activeLevel && item.category === activeCategory;
+
+        const matchesDeclared =
+          profile.isAdmin || activeLevel === 'WORKFLOW' || !onlyDeclared || profile.declaredIds.includes(item.id);
+
+        const matchesQuery =
+          item.name.toLowerCase().includes(query) ||
+          item.attr.toLowerCase().includes(query) ||
+          item.desc.toLowerCase().includes(query) ||
+          item.category.toLowerCase().includes(query);
+        return matchesTab && matchesDeclared && matchesQuery;
+      });
+
+      if (filtered.length === 0) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="6" class="py-10 px-4 text-center text-slate-400">
+              No entries match "<span class="font-mono text-slate-200">${query}</span>" in <span class="font-mono text-indigo-400">${activeLevel} → ${activeCategory}</span>.
+            </td>
+          </tr>
+        `;
+        return;
+      }
+
+      tbody.innerHTML = filtered.map(item => {
+        const isInNodeProfile = !profile.isAdmin && profile.declaredIds.includes(item.id);
+        const statusDot = item.installed
+          ? `<span class="inline-flex items-center gap-1.5 text-[11px] font-mono text-emerald-400"><span class="w-2 h-2 rounded-full bg-emerald-400"></span>${item.level === 'WORKFLOW' ? 'OK' : 'ON'}</span>`
+          : `<span class="inline-flex items-center gap-1.5 text-[11px] font-mono text-slate-500"><span class="w-2 h-2 rounded-full bg-slate-600"></span>${item.level === 'WORKFLOW' ? 'IDLE' : 'OFF'}</span>`;
+
+        let deployLabel = item.installed ? 'Active' : 'Install';
+        if (item.category === 'VENTOY') {
+          deployLabel = item.installed ? 'Mounted' : 'Write ISO';
+        } else if (item.level === 'WORKFLOW') {
+          if (item.category === 'Repos') deployLabel = 'Pull';
+          else if (item.category === 'Commits') deployLabel = 'Checkout';
+          else if (item.category === 'Actions') deployLabel = 'Run CI';
+          else if (item.category === 'Releases') deployLabel = 'Deploy Tag';
+        }
+
+        const wfTypeBadge = item.level === 'WORKFLOW'
+          ? `<span class="text-[10px] font-mono px-1.5 py-0.2 rounded bg-amber-500/10 text-amber-300 border border-amber-500/25 uppercase">${item.category}</span>`
+          : '';
+
+        return `
+          <tr class="hover:bg-[#131825] transition-colors group">
+            <!-- Status Column -->
+            <td class="py-3.5 px-4 whitespace-nowrap">
+              ${statusDot}
+            </td>
+
+            <!-- Package Name & Icon -->
+            <td class="py-3.5 px-4">
+              <div class="flex items-center gap-3">
+                <span class="w-8 h-8 rounded-lg bg-[#192030] border border-slate-700/70 flex items-center justify-center text-base shrink-0">
+                  ${item.icon}
+                </span>
+                <div>
+                  <div class="flex items-center gap-2 flex-wrap">
+                    ${wfTypeBadge}
+                    <span class="font-semibold text-slate-100 group-hover:text-white">${item.name}</span>
+                    ${isInNodeProfile ? `<span class="text-[10px] font-mono px-1.5 py-0.2 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">Declared</span>` : ''}
+                  </div>
+                  <div class="lg:hidden text-[11px] text-slate-400 mt-0.5 line-clamp-1">${item.desc}</div>
+                </div>
+              </div>
+            </td>
+
+            <!-- Nix Attribute / Target -->
+            <td class="py-3.5 px-4">
+              <code class="font-mono text-[11px] text-cyan-300 bg-[#080a0f] border border-slate-800 px-2.5 py-1 rounded-md block max-w-xs xl:max-w-md truncate" title="${item.attr}">
+                ${item.attr}
+              </code>
+            </td>
+
+            <!-- Description -->
+            <td class="py-3.5 px-4 hidden lg:table-cell text-slate-400 max-w-md">
+              ${item.desc}
+            </td>
+
+            <!-- Version -->
+            <td class="py-3.5 px-4 whitespace-nowrap font-mono text-[11px] text-slate-400">
+              ${item.level === 'WORKFLOW' ? item.version : 'v' + item.version}
+            </td>
+
+            <!-- Actions -->
+            <td class="py-3.5 px-4 whitespace-nowrap text-right">
+              <div class="inline-flex items-center gap-2">
+                <button onclick="toggleStage('${item.id}')" class="px-2.5 py-1 rounded-lg text-[11px] font-mono border transition cursor-pointer ${
+                  item.staged
+                    ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/40'
+                    : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-slate-200'
+                }">
+                  ${item.staged ? '✓ Staged' : '+ Flake'}
+                </button>
+
+                <button id="btn-deploy-${item.id}" onclick="deployArtifact('${item.id}')" class="px-3 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
+                  item.installed && item.level !== 'WORKFLOW'
+                    ? 'bg-slate-800 text-emerald-400 border border-emerald-500/30 hover:bg-slate-700'
+                    : 'bg-indigo-600 hover:bg-indigo-500 text-white'
+                }">
+                  ${deployLabel}
+                </button>
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    // ==========================================
+    // ACTIONS: STAGE, DEPLOY, REBUILD, VENTOY
+    // ==========================================
+    function toggleStage(id) {
+      const item = catalogItems.find(i => i.id === id);
+      if (!item) return;
+      item.staged = !item.staged;
+      updateFlakePreview();
+      renderTable();
+      showToast(`${item.staged ? 'Staged' : 'Unstaged'} ${item.name} in flake`);
+      logTerminal(`[flake] ${item.staged ? 'Added' : 'Removed'} '${item.attr}'`, 'text-indigo-400');
+    }
+
+    function deployArtifact(id) {
+      const item = catalogItems.find(i => i.id === id);
+      if (!item) return;
+
+      const btn = document.getElementById(`btn-deploy-${id}`);
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Running...';
+      }
+
+      logTerminal(`[tauri::ipc] deploy_artifact(level="${item.level}", category="${item.category}", id="${item.id}")`, 'text-cyan-400');
+
+      setTimeout(() => {
+        if (item.category === 'VENTOY') {
+          logTerminal(`[ventoy] Verifying SHA256 checksum & syncing ISO to /dev/nvme1n1p1... Done`, 'text-emerald-400');
+        } else if (item.level === 'WORKFLOW') {
+          logTerminal(`[gitops] Executed workflow '${item.category}' -> ${item.name} (${item.version}) cleanly.`, 'text-amber-300');
+        } else {
+          logTerminal(`[nix-daemon] Built /nix/store/9k21m-${item.id}-${item.version} -> exit 0`, 'text-emerald-400');
+        }
+        item.installed = true;
+        item.staged = true;
+        updateFlakePreview();
+        renderTable();
+        showToast(`${item.name} is now active!`);
+      }, 600);
+    }
+
+    function runRebuildSwitch() {
+      const profile = machineProfiles[activeProfileKey];
+      const isOs = activeLevel === 'SYSTEM' && activeCategory === 'OS';
+      const cmd = isOs
+        ? `sudo nixos-rebuild switch --flake ${profile.flakeRef}`
+        : `home-manager switch --flake ~/.config/home-manager#${profile.hostname}`;
+
+      logTerminal(`$ ${cmd}`, 'text-amber-300');
+      setTimeout(() => {
+        logTerminal(`[generation] Activated Atomic Generation #43 for ${profile.hostname} cleanly.`, 'text-emerald-400');
+        showToast(`Atomic switch completed for ${profile.hostname}`);
+      }, 650);
+    }
+
+    function switchGeneration(gen) {
+      logTerminal(`$ nix-env --switch-generation ${gen} && switch-to-configuration switch`, 'text-amber-300');
+      setTimeout(() => {
+        logTerminal(`[rollback] Rolled back cleanly to Generation #${gen}`, 'text-emerald-400');
+        showToast(`Switched to Generation #${gen}`);
+      }, 450);
+    }
+
+    function simulateQemuTest() {
+      logTerminal(`$ qemu-system-x86_64 -enable-kvm -m 4096 -drive file=/dev/nvme1n1,format=raw`, 'text-cyan-400');
+      setTimeout(() => {
+        logTerminal(`[qemu] Ventoy 1.0.99 UEFI boot menu active.`, 'text-emerald-400');
+      }, 450);
+    }
+
+    // ==========================================
+    // FLAKE PREVIEW DRAWER
+    // ==========================================
+    function updateFlakePreview() {
+      const profile = machineProfiles[activeProfileKey];
+      const stagedItems = catalogItems.filter(i => i.staged);
+      document.getElementById('staged-count').textContent = stagedItems.length;
+
+      const sysLines = stagedItems.filter(i => i.level === 'SYSTEM').map(i => `    ${i.attr}`).join('\n');
+      const usrLines = stagedItems.filter(i => i.level === 'USER').map(i => `    ${i.attr}`).join('\n');
+
+      const code = `# Unified Declarative Flake (${profile.flakeRef})\n# Target System: ${profile.arch} (${profile.role})\n{\n  outputs = { self, nixpkgs, home-manager, ... }: {\n    # A) SYSTEM LEVEL (OS & Ventoy)\n    nixosConfigurations."${profile.hostname}" = nixpkgs.lib.nixosSystem {\n      system = "${profile.arch}";\n      modules = [({\n${sysLines || '        # No System modules staged'}\n      })];\n    };\n\n    # B) USER LEVEL (Libraries, Containers, Apps, CLIs)\n    homeConfigurations."user@${profile.hostname}" = home-manager.lib.homeManagerConfiguration {\n      modules = [({\n        home.packages = with pkgs; [\n${usrLines || '          # No User artifacts staged'}\n        ];\n      })];\n    };\n  };\n}`;
+
+      document.getElementById('flake-code-preview').textContent = code;
+    }
+
+    function toggleFlakeDrawer() {
+      const drawer = document.getElementById('flake-drawer');
+      drawer.classList.toggle('translate-x-full');
+    }
+
+    function copyFlakeCode() {
+      const text = document.getElementById('flake-code-preview').textContent;
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      showToast('Copied declarative Nix config to clipboard');
+    }
+
+    // ==========================================
+    // TERMINAL DRAWER & COMMANDS
+    // ==========================================
+    function logTerminal(msg, colorClass = 'text-slate-300') {
+      const out = document.getElementById('terminal-output');
+      const line = document.createElement('div');
+      line.className = colorClass;
+      line.textContent = msg;
+      out.appendChild(line);
+      out.scrollTop = out.scrollHeight;
+    }
+
+    function clearTerminal() {
+      document.getElementById('terminal-output').innerHTML = '';
+    }
+
+    function toggleTerminal() {
+      const drawer = document.getElementById('terminal-drawer');
+      const btn = document.getElementById('term-toggle-btn');
+      terminalMinimized = !terminalMinimized;
+      if (terminalMinimized) {
+        drawer.style.height = '36px';
+        btn.textContent = '▲ Expand';
+      } else {
+        drawer.style.height = '240px';
+        btn.textContent = '▼ Minimize';
+      }
+    }
+
+    function handleTerminalCommand(e) {
+      e.preventDefault();
+      const profile = machineProfiles[activeProfileKey];
+      const input = document.getElementById('terminal-input');
+      const cmd = input.value.trim();
+      if (!cmd) return;
+
+      logTerminal(`nixforge@${profile.hostname}:~$ ${cmd}`, 'text-white');
+      input.value = '';
+
+      if (cmd === 'help') {
+        logTerminal('Commands: whoami, status, ventoy list, switch, clear', 'text-cyan-400');
+      } else if (cmd === 'whoami') {
+        logTerminal(`Host: ${profile.hostname} | Arch: ${profile.arch} | Role: ${profile.role} | Flake: ${profile.flakeRef}`, 'text-emerald-400');
+      } else if (cmd === 'clear') {
+        clearTerminal();
+      } else if (cmd === 'ventoy list') {
+        logTerminal('Partition /dev/nvme1n1p1 [exFAT]: nixos-26.05-x86_64.iso (Mounted), proxmox-ve_8.3-1.iso (Mounted), talos-amd64-v1.9.iso (Available)', 'text-emerald-400');
+      } else if (cmd === 'status') {
+        logTerminal(`Node: ${profile.hostname} | View: ${activeLevel} -> ${activeCategory} | Generation: #42 | Staged: ${catalogItems.filter(i => i.staged).length}`, 'text-indigo-300');
+      } else if (cmd === 'switch') {
+        runRebuildSwitch();
+      } else {
+        logTerminal(`[rust-pty] Executed '${cmd}' on ${profile.hostname} -> exit status 0`, 'text-slate-400');
+      }
+    }
+
+    function showToast(text) {
+      const toast = document.getElementById('toast');
+      toast.textContent = text;
+      toast.classList.remove('hidden');
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => toast.classList.add('hidden'), 2600);
+    }
+
+    // Initialize default profile: homelab-server-01
+    switchMachineProfile('homelab-server-01');
+  </script>
+</body>
+</html>
