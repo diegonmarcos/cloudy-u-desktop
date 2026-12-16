@@ -115,7 +115,7 @@ jobs:
           cp target/release/c3-store-app ../../../out-app/c3-store-app-linux-amd64
           cp target/release/bundle/deb/*.deb ../../../out-app/
           ls -l ../../../out-app
-      - name: AppImage bundle (separate step: appimagetools fetch their runtime from the network)
+      - name: AppImage bundle (separate step because appimagetools fetch their runtime from the network)
         working-directory: eb_c3-store/app/src-tauri
         continue-on-error: true
         run: |

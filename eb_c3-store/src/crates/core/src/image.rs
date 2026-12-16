@@ -20,12 +20,10 @@ impl ImageRef {
             Some((r, d)) => (r, Some(normalize_digest(d).ok_or_else(|| format!("bad digest in {:?}", s))?)),
             None => (s, None),
         };
-        let slash = rest.rfind('/');
-        let colon = rest.rfind(':');
-        let (name, tag) = match (colon, slash) {
-            (Some(c), Some(sl)) if c > sl => (&rest[..c], Some(rest[c + 1..].to_string())),
-            (Some(c), None) => (&rest[..c], Some(rest[c + 1..].to_string())),
-            _ => (rest, None),
+        let tail_start = rest.rfind('/').map(|i| i + 1).unwrap_or(0);
+        let (name, tag) = match rest[tail_start..].rfind(':') {
+            Some(c) => (&rest[..tail_start + c], Some(rest[tail_start + c + 1..].to_string())),
+            None => (rest, None),
         };
         if name.is_empty() || tag.as_deref() == Some("") {
             return Err(format!("bad image ref {:?}", s));
@@ -198,7 +196,7 @@ impl PullProgress {
         let e = self.layers.entry(id).or_insert((0, 0));
         if let Some(t) = tot { e.1 = t; }
         if let Some(c) = cur { e.0 = c; }
-        if matches!(status, "Download complete" | "Pull complete" | "Already exists" | "Extracting") && e.1 > 0 {
+        if matches!(status, "Download complete" | "Pull complete" | "Already exists" | "Extracting") {
             e.0 = e.1;
         }
     }

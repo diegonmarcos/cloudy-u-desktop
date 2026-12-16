@@ -53,7 +53,7 @@ const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012
 pub fn b64_encode(d: &[u8]) -> String {
     let mut o = String::new();
     for c in d.chunks(3) {
-        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        let n = ((c[0] as u32) << 16) + ((*c.get(1).unwrap_or(&0) as u32) << 8) + *c.get(2).unwrap_or(&0) as u32;
         o.push(B64[(n >> 18) as usize & 63] as char);
         o.push(B64[(n >> 12) as usize & 63] as char);
         o.push(if c.len() > 1 { B64[(n >> 6) as usize & 63] as char } else { '=' });
@@ -68,7 +68,7 @@ pub fn b64_decode(s: &str) -> Option<Vec<u8>> {
     for ch in s.trim().bytes() {
         if ch == b'=' || ch == b'\n' || ch == b'\r' { continue; }
         let v = B64.iter().position(|&x| x == ch)? as u32;
-        buf = buf << 6 | v;
+        buf = (buf << 6) + v;
         bits += 6;
         if bits >= 8 { bits -= 8; o.push((buf >> bits) as u8); buf &= (1 << bits) - 1; }
     }
@@ -263,6 +263,9 @@ pub mod tests {
         assert_eq!(b64_decode("TWFu\n").unwrap(), b"Man");
         assert_eq!(b64_decode("TW=Fu").unwrap(), b"Man");
         assert_eq!(b64_decode("!!!"), None);
+        assert_eq!(b64_decode("TW\nFu").unwrap(), b"Man");
+        assert_eq!(b64_decode("TW\rFu").unwrap(), b"Man");
+        assert_eq!(b64_decode("TW=Fu").unwrap(), b"Man");
         assert_eq!(b64_decode("dXNlcjpwdw==").unwrap(), b"user:pw");
         let cfg = r#"{"auths":{"ghcr.io":{"auth":"dXNlcjpwdw=="}}}"#;
         assert_eq!(creds_from_docker_config(cfg, "ghcr.io"), Some(("user".into(), "pw".into())));

@@ -437,6 +437,43 @@ mod tests {
         assert_eq!(e.blank("i", "n", "k", None).download.state, "none");
     }
 
+    struct NoEffect(FakeDocker);
+    impl Docker for NoEffect {
+        fn container_image_id(&self, n: &str) -> Result<Option<String>, String> { self.0.container_image_id(n) }
+        fn image_repo_digests(&self, r: &str) -> Result<Option<Vec<String>>, String> { self.0.image_repo_digests(r) }
+        fn pull(&self, _: &str, _: &str, _: Option<(String, String)>, _: &mut dyn FnMut(&str) -> bool) -> Result<(), String> { Ok(()) }
+    }
+
+    #[test]
+    fn pull_that_leaves_no_local_digest_is_a_failed_download() {
+        let http = net(NEW);
+        let dk = NoEffect(FakeDocker { running: Some(OLD.into()), local_new: RefCell::new(false), pulls: RefCell::new(vec![]), pull_ok: true });
+        let sys = FakeSys { free: Some(50 * GB), files: HashMap::new() };
+        let mut cache = MemCache::default();
+        let c = cfg(true);
+        let mut e = Engine { cfg: &c, http: &http, docker: &dk, sys: &sys, cache: &mut cache, rate: RateGuard::default(), creds: HashMap::new() };
+        let it = e.eval_image("a", "a", "container", "ghcr.io/o/a:latest", RunningRef::Container("a".into()), false, &mut |_| {});
+        assert_eq!((it.state, it.download.state.as_str(), it.download.percent), (State::Behind, "failed", 0));
+        assert!(it.download.detail.unwrap().contains("not present locally"));
+    }
+
+    #[test]
+    fn force_download_is_per_item() {
+        let c: Config = serde_json::from_value(serde_json::json!({"schema":1,"host":"h","arch":"aarch64","api_bases":[],"state_dir":"/s","predownload":false,
+            "items":[{"id":"a","name":"a","image":"ghcr.io/o/a:latest","container":"a"},{"id":"b","name":"b","image":"ghcr.io/o/a:latest","container":"b"}]})).unwrap();
+        let http = net(NEW);
+        let dk = FakeDocker { running: Some(OLD.into()), local_new: RefCell::new(false), pulls: RefCell::new(vec![]), pull_ok: true };
+        let sys = FakeSys { free: Some(50 * GB), files: HashMap::new() };
+        let mut cache = MemCache::default();
+        let mut e = Engine { cfg: &c, http: &http, docker: &dk, sys: &sys, cache: &mut cache, rate: RateGuard::default(), creds: HashMap::new() };
+        let r = e.run(&Opts { only: vec![], force_download: vec!["b".into()] }, 1, None, &mut |_| {});
+        assert_eq!(dk.pulls.borrow().len(), 1);
+        let a = r.items.iter().find(|i| i.id == "a").unwrap();
+        let b = r.items.iter().find(|i| i.id == "b").unwrap();
+        assert_eq!(a.download.state, "none");
+        assert_eq!(b.download.state, "done");
+    }
+
     #[test]
     fn newest_build_already_on_disk_is_ready_without_pulling() {
         let http = net(NEW);
@@ -510,6 +547,9 @@ mod tests {
         let n = http.log.borrow().len();
         let part = e.run(&Opts { only: vec!["b".into()], force_download: vec![] }, 2, Some(&full), &mut |_| {});
         assert_eq!(part.items.len(), 4, "items outside `only` are carried over from the previous report");
+        assert_eq!(part.items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), vec!["home-manager", "r", "a", "b"]);
+        assert_eq!(part.items[2], full.items[2]);
+        assert_eq!(part.items[0], full.items[0]);
         assert!(part.events.is_empty());
         assert!(http.log.borrow().len() > n);
         let after = http.log.borrow().len();
