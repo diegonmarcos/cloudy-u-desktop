@@ -396,7 +396,8 @@ mod tests {
             let mut e = Engine { cfg: &c, http: &http, docker: &dk, sys: &sys, cache: &mut cache, rate: RateGuard::default(), creds: HashMap::new() };
             e.eval_image("a", "a", "container", "ghcr.io/o/a:latest", RunningRef::Container("a".into()), false, &mut |p| seen.push((p.state, p.download.state.clone())))
         };
-        assert_eq!(seen, vec![(State::Downloading, "running".to_string())]);
+        assert_eq!(seen.len(), 2, "one snapshot when the pull starts, one for the first progress line");
+        assert!(seen.iter().all(|x| *x == (State::Downloading, "running".to_string())));
         assert_eq!((it.download.bytes_done, it.download.bytes_total), (1048577, 1048577));
     }
 
