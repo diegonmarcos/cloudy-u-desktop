@@ -1,0 +1,27 @@
+[package]
+name = "c3-store-app"
+version = "0.1.0"
+edition = "2021"
+description = "c3-store desktop app (Tauri 2): factory-first view of the fleet's Fetch/Download/Install state, system tray, notifications"
+license = "MIT"
+
+# Detached from the daemon workspace: the daemon builds without Tauri's dependency tree.
+[workspace]
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-notification = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-autostart = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+c3-store-core = { path = "../../src/crates/core" }
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

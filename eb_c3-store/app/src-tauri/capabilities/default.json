@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "c3-store main window",
+  "windows": ["main"],
+  "permissions": ["core:default", "notification:default", "dialog:default", "autostart:default"]
+}

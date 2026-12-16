@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>c3-store: declarative fleet store (Fetch, Download, gated Install)</title>
+<style>
+  :root { --bg:#090b10; --panel:#0d1017; --card:#141824; --line:#1e2536; --txt:#e2e8f0; --mut:#94a3b8; --ind:#6366f1; --ok:#34d399; --warn:#fbbf24; --bad:#f87171; --info:#60a5fa; --cy:#22d3ee; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt); font:13px/1.45 Inter,system-ui,sans-serif; padding-bottom:260px; }
+  .mono { font-family: 'JetBrains Mono', ui-monospace, monospace; }
+  header { display:flex; flex-wrap:wrap; gap:10px; align-items:center; padding:10px 16px; background:var(--panel); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:5; }
+  header h1 { font-size:15px; margin:0 8px 0 0; } header h1 small { color:var(--mut); font-weight:400; }
+  select, input[type=text], button { background:var(--card); color:var(--txt); border:1px solid var(--line); border-radius:8px; padding:5px 9px; font:inherit; }
+  button { cursor:pointer; } button:hover { border-color:var(--ind); } button.primary { background:var(--ind); border-color:var(--ind); font-weight:600; } button:disabled { opacity:.4; cursor:not-allowed; }
+  .pill { padding:2px 8px; border-radius:99px; font-size:11px; border:1px solid var(--line); background:var(--card); }
+  .nav { display:flex; gap:18px; flex-wrap:wrap; padding:8px 16px; border-bottom:1px solid var(--line); background:var(--panel); }
+  .nav .grp { display:flex; gap:4px; align-items:center; } .nav .grp b { color:var(--mut); font-size:11px; margin-right:6px; text-transform:uppercase; letter-spacing:.06em; }
+  .tab { border:0; background:transparent; color:var(--mut); padding:4px 10px; border-radius:8px; } .tab.on { background:var(--ind); color:#fff; }
+  main { padding:14px 16px; } .bar { display:flex; gap:10px; align-items:center; margin-bottom:10px; flex-wrap:wrap; }
+  h2 { margin:0; font-size:17px; } .sub { color:var(--mut); font-size:12px; margin:2px 0 10px; }
+  table { width:100%; border-collapse:collapse; } th { text-align:left; color:var(--mut); font-weight:500; font-size:11px; text-transform:uppercase; padding:6px 8px; border-bottom:1px solid var(--line); }
+  td { padding:7px 8px; border-bottom:1px solid #161c2b; vertical-align:top; } tr:hover td { background:#0f1320; }
+  .st { display:inline-block; min-width:92px; text-align:center; padding:1px 8px; border-radius:99px; font-size:11px; font-weight:600; }
+  .current{background:#064e3b55;color:var(--ok)} .behind{background:#1e3a8a55;color:var(--info)} .downloading{background:#164e6355;color:var(--cy)} .ready{background:#78350f55;color:var(--warn)} .error{background:#7f1d1d55;color:var(--bad)} .unknown{background:#33415555;color:var(--mut)}
+  .stages { display:flex; gap:4px; flex-wrap:wrap; } .stg { font-size:10px; padding:0 6px; border-radius:6px; border:1px solid var(--line); color:var(--mut); } .stg.ok { color:var(--ok); } .stg.err { color:var(--bad); } .stg.run { color:var(--cy); }
+  .empty { padding:30px; border:1px dashed var(--line); border-radius:12px; color:var(--mut); text-align:center; }
+  .bar2 { height:5px; background:var(--line); border-radius:4px; overflow:hidden; width:120px; } .bar2 i { display:block; height:100%; background:var(--cy); }
+  #drawer { position:fixed; top:0; right:0; bottom:0; width:520px; max-width:100%; background:var(--panel); border-left:1px solid var(--line); z-index:20; transform:translateX(100%); transition:transform .15s; padding:14px; overflow:auto; }
+  #drawer.open { transform:none; } pre { background:#080a0f; border:1px solid var(--line); border-radius:10px; padding:10px; overflow:auto; font-size:11.5px; }
+  #term { position:fixed; left:0; right:0; bottom:0; height:250px; background:#080a0fee; border-top:1px solid var(--line); z-index:10; display:flex; flex-direction:column; }
+  #term.min { height:34px; } #term .hd { display:flex; gap:10px; align-items:center; padding:6px 12px; border-bottom:1px solid var(--line); font-size:11px; }
+  #out { flex:1; overflow:auto; padding:8px 12px; font-size:12px; } #out div { white-space:pre-wrap; } .l-err{color:var(--bad)} .l-ok{color:var(--ok)} .l-cmd{color:var(--cy)} .l-mut{color:var(--mut)}
+  #cmdline { display:flex; gap:8px; padding:6px 12px; border-top:1px solid var(--line); } #cmd { flex:1; background:transparent; border:0; outline:0; color:var(--txt); }
+  #toast { position:fixed; top:70px; right:20px; background:var(--card); border:1px solid var(--ind); padding:8px 12px; border-radius:10px; display:none; z-index:30; }
+</style>
+</head>
+<body>
+<header>
+  <h1>c3-store <small>declarative fleet store</small></h1>
+  <label class="pill">Node <select id="node"></select></label>
+  <span class="pill mono" id="nodeMeta"></span>
+  <label class="pill">Generation <select id="gen"></select></label>
+  <button id="flakeBtn">flake / declaration</button>
+  <input id="q" type="text" placeholder="Filter package, image, attribute..." style="min-width:240px" />
+  <span class="pill">Staged <b id="staged">0</b></span>
+  <button class="primary" id="commit" disabled>Commit &amp; Switch (gated)</button>
+  <span style="flex:1"></span>
+  <span class="pill mono" id="trayState"></span>
+  <button id="refresh">Refresh</button>
+  <button id="pause">Pause checks</button>
+</header>
+<div class="nav">
+  <div class="grp"><b>A) System</b><button class="tab" data-sec="sys" data-tab="OS">OS (nixos-rebuild)</button><button class="tab" data-sec="sys" data-tab="HM">Home-Manager</button><button class="tab" data-sec="sys" data-tab="Ventoy">Ventoy &amp; boot ISOs</button></div>
+  <div class="grp"><b>B) User</b><button class="tab" data-sec="usr" data-tab="Libraries">Libraries</button><button class="tab" data-sec="usr" data-tab="Containers">Containers</button><button class="tab" data-sec="usr" data-tab="Desktop Apps">Desktop Apps</button><button class="tab" data-sec="usr" data-tab="CLIs">CLIs</button></div>
+  <div class="grp"><b>C) Workflow</b><button class="tab" data-sec="wf" data-tab="ALL">Full list</button><button class="tab" data-sec="wf" data-tab="Repos">Repos</button><button class="tab" data-sec="wf" data-tab="Commits">Commits</button><button class="tab" data-sec="wf" data-tab="Actions">Actions</button><button class="tab" data-sec="wf" data-tab="Releases">Releases</button></div>
+</div>
+<main>
+  <div class="bar"><h2 id="title"></h2><span class="pill" id="count"></span><span class="pill" id="src"></span></div>
+  <p class="sub" id="subtitle"></p>
+  <div id="body"></div>
+</main>
+<aside id="drawer"><div class="bar"><h2 id="dTitle"></h2><span style="flex:1"></span><button id="dClose">Close</button></div><div id="dBody"></div></aside>
+<section id="term">
+  <div class="hd mono"><b style="color:var(--cy)">Tauri-IPC :: Rust engine &amp; c3 API</b><span class="l-mut" id="termScope"></span><span style="flex:1"></span><button id="termMin">Minimize</button><button id="termClear">Clear</button></div>
+  <div id="out" class="mono"></div>
+  <div id="cmdline" class="mono"><span id="prompt" style="color:var(--cy)"></span><input id="cmd" autocomplete="off" placeholder="help | hosts | status | item &lt;id&gt; | fetch | prefetch &lt;id..&gt; | install &lt;id&gt; | events | logs | health | config | call &lt;tool&gt; &lt;json&gt;" /></div>
+</section>
+<div id="toast" class="mono"></div>
+<script>
+const T = window.__TAURI__, invoke = (c, a) => T.core.invoke(c, a);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const short = (d) => (d ? String(d).replace(/^sha256:/, "").slice(0, 12) : "?");
+let S = { reports: [], paused: false, tray: {}, log: [] }, node = null, sec = "wf", tab = "ALL", staged = new Set(), cursor = 0;
+
+// view definitions: each tab says which items it shows, or why it has no data source yet (honest, never faked)
+const VIEWS = {
+  "sys/OS": { title: "OS System Configuration", sub: "nixos-rebuild generations of the node.", none: "The daemon does not report the OS layer yet (NixOS hosts only). Phase 3 adds nixos-rebuild generations to the same report." },
+  "sys/HM": { title: "Home-Manager", sub: "home.nix generation CI built vs the generation running on the node.", pick: (i) => i.kind === "home-manager" },
+  "sys/Ventoy": { title: "Ventoy & boot ISOs", sub: "Boot media declared for the node.", none: "No Ventoy source is declared for fleet hosts; desktops with a Ventoy stick will report it through the local daemon." },
+  "usr/Libraries": { title: "Libraries", sub: "Language and system libraries declared for the node.", none: "Libraries are not part of the fleet declarations the daemon reads yet." },
+  "usr/Containers": { title: "Containers", sub: "Declared containers: running digest vs the newest build on the registry.", pick: (i) => i.kind === "container" },
+  "usr/Desktop Apps": { title: "Desktop Apps", sub: "Desktop applications declared for desktops.", none: "Desktop app declarations are read from the local daemon on desktops; this node reports none." },
+  "usr/CLIs": { title: "CLIs and agents", sub: "Binaries delivered as release assets (c3-stored, vm-pilotd).", pick: (i) => i.kind === "release" },
+  "wf/ALL": { title: "Full list", sub: "Everything the node declares: generation, releases and containers.", pick: () => true },
+  "wf/Repos": { title: "Repos", sub: "Source repositories behind the node's items.", none: "Repository state is not reported by the daemon; see Releases for GitHub builds." },
+  "wf/Commits": { title: "Commits", sub: "Source commits that produced the newest builds.", none: "Build provenance (commit per image) is not in the registry digest; it comes with the Stores factory view (Build stage)." },
+  "wf/Actions": { title: "Actions", sub: "CI runs that built and shipped the items.", none: "CI runs are shown by Cloud C3 Stores (GET /ship/progress); this view will link them per item." },
+  "wf/Releases": { title: "Releases", sub: "GitHub Releases watched on the node.", pick: (i) => i.kind === "release" },
+};
+
+function rep() { return S.reports.find((r) => r.host === node) || S.reports[0]; }
+function toast(m) { const t = document.getElementById("toast"); t.textContent = m; t.style.display = "block"; setTimeout(() => (t.style.display = "none"), 3500); }
+function out(cls, text) { const o = document.getElementById("out"); const d = document.createElement("div"); d.className = cls; d.textContent = text; o.appendChild(d); o.scrollTop = o.scrollHeight; }
+
+function stageChips(i) {
+  const f = i.fetch, d = i.download;
+  const fc = f.state === "ok" ? "ok" : f.state === "error" ? "err" : "";
+  const dc = d.state === "done" ? "ok" : d.state === "failed" ? "err" : d.state === "running" ? "run" : "";
+  const bar = d.state === "running" ? `<div class="bar2"><i style="width:${d.percent}%"></i></div>` : "";
+  return `<div class="stages"><span class="stg">build: CI</span><span class="stg ${i.latest ? "ok" : ""}">registry</span><span class="stg ${fc}" title="${esc(f.detail || "")}">fetch ${esc(f.state)}</span><span class="stg ${dc}" title="${esc(d.detail || "")}">download ${esc(d.state)}${d.size_bytes ? " " + (d.size_bytes / 1048576).toFixed(0) + " MB" : ""}</span><span class="stg ${i.install_ready ? "run" : ""}">install ${i.install_ready ? "ready (gated)" : "-"}</span><span class="stg ${i.verify_ok === true ? "ok" : i.verify_ok === false ? "err" : ""}">verify ${i.verify_ok === null ? "?" : i.verify_ok ? "ok" : "mismatch"}</span></div>${bar}`;
+}
+
+function render() {
+  const r = rep();
+  document.getElementById("trayState").textContent = (S.tray.label || "") + (S.tray.badge ? " (" + S.tray.badge + ")" : "");
+  document.getElementById("pause").textContent = S.paused ? "Resume checks" : "Pause checks";
+  const sel = document.getElementById("node");
+  sel.innerHTML = S.reports.map((x) => `<option value="${esc(x.host)}" ${x.host === (r && r.host) ? "selected" : ""}>${esc(x.host)} (${esc(x.arch)})</option>`).join("") || "<option>no host reporting</option>";
+  document.getElementById("src").textContent = "source: " + S.source + (S.reachable ? "" : " (offline)");
+  const v = VIEWS[sec + "/" + tab];
+  document.getElementById("title").textContent = v.title;
+  document.getElementById("subtitle").textContent = v.sub;
+  document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("on", b.dataset.sec === sec && b.dataset.tab === tab));
+  document.getElementById("prompt").textContent = `c3store@${r ? r.host : "-"}:~$`;
+  document.getElementById("termScope").textContent = "SCOPE: " + sec.toUpperCase() + "/" + tab;
+  if (!r) { document.getElementById("body").innerHTML = `<div class="empty">No host has reported yet. The c3-stored daemons report to the c3 API every poll; check the API is reachable (source above).</div>`; document.getElementById("count").textContent = "0"; return; }
+  document.getElementById("nodeMeta").textContent = `${r.arch} | daemon ${r.daemon_version} | poll ${r.poll_interval_s}s | cycle ${r.cycle}${r.stale ? " | STALE" : ""}`;
+  const gens = (r.generations || []);
+  const hm = (r.items || []).find((i) => i.kind === "home-manager");
+  const cur = hm && hm.extra && hm.extra.generation;
+  document.getElementById("gen").innerHTML = gens.length ? gens.map((g) => `<option value="${g.n}">gen ${g.n}${g.n === cur ? " (current)" : ""} ${new Date(g.mtime * 1000).toISOString().slice(0, 16)}</option>`).join("") : "<option>no generations reported</option>";
+  const body = document.getElementById("body");
+  if (v.none) { body.innerHTML = `<div class="empty">${esc(v.none)}</div>`; document.getElementById("count").textContent = "n/a"; return; }
+  const q = document.getElementById("q").value.toLowerCase();
+  const items = (r.items || []).filter(v.pick).filter((i) => !q || (i.id + " " + i.name + " " + (i.image || "")).toLowerCase().includes(q));
+  document.getElementById("count").textContent = items.length + " items";
+  body.innerHTML = `<table><thead><tr><th>State</th><th>Package</th><th>Image / Nix attribute</th><th>Description</th><th>Version (running to latest)</th><th>Factory stages</th><th>Actions</th></tr></thead><tbody>` + items.map((i) => `
+    <tr><td><span class="st ${i.state}">${i.state}</span></td><td><b>${esc(i.name)}</b><div class="l-mut mono" style="font-size:11px">${esc(i.kind)}</div></td>
+    <td class="mono" style="font-size:11px">${esc(i.image || "")}</td><td>${esc(i.install_note)}${i.fetch.detail ? `<div class="l-err">${esc(i.fetch.detail)}</div>` : ""}</td>
+    <td class="mono" style="font-size:11px">${short(i.running)} &rarr; ${short(i.latest)}${i.extra && i.extra.generation ? `<div>generation ${i.extra.generation}</div>` : ""}</td>
+    <td>${stageChips(i)}</td>
+    <td><button data-a="item" data-id="${esc(i.id)}">Details</button> <button data-a="fetch" data-id="${esc(i.id)}">Fetch now</button> <button data-a="prefetch" data-id="${esc(i.id)}" ${i.state === "behind" ? "" : "disabled"}>Download</button> <button data-a="stage" data-id="${esc(i.id)}" ${i.install_ready ? "" : "disabled"}>${staged.has(i.id) ? "Unstage" : "Stage install"}</button></td></tr>`).join("") + `</tbody></table>`;
+  document.getElementById("staged").textContent = staged.size;
+  document.getElementById("commit").disabled = staged.size === 0;
+}
+
+async function tool(name, args) { out("l-cmd", `> ${name} ${JSON.stringify(args)}`); try { const r = await invoke("mcp_call", { name, args }); out(r.ok ? "l-ok" : "l-err", JSON.stringify(r, null, 1).slice(0, 4000)); return r; } catch (e) { out("l-err", "error: " + e); return { ok: false, error: { message: String(e) } }; } }
+const key = (w) => `app-${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${w}`;
+
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-a]"); if (!b) return;
+  const id = b.dataset.id, host = rep().host;
+  if (b.dataset.a === "item") { const r = await tool("store.item.get", { host, item: id }); drawer(id, JSON.stringify(r, null, 2)); }
+  if (b.dataset.a === "fetch") { const r = await tool("store.fetch.now", { host, items: [id], idempotency_key: key("f") }); toast(r.ok ? "fetch queued, the daemon reports within ~15 s" : r.error.message); }
+  if (b.dataset.a === "prefetch") { const r = await tool("store.download.prefetch", { host, items: [id], idempotency_key: key("p") }); toast(r.ok ? "download queued (gates apply)" : r.error.message); }
+  if (b.dataset.a === "stage") { staged.has(id) ? staged.delete(id) : staged.add(id); render(); }
+});
+function drawer(t, body) { document.getElementById("dTitle").textContent = t; document.getElementById("dBody").innerHTML = `<pre>${esc(body)}</pre>`; document.getElementById("drawer").classList.add("open"); }
+document.getElementById("dClose").onclick = () => document.getElementById("drawer").classList.remove("open");
+document.getElementById("flakeBtn").onclick = () => { const r = rep(); if (!r) return; drawer("declaration of " + r.host, JSON.stringify({ config: r.config, home_manager: (r.items || []).find((i) => i.kind === "home-manager"), generations: r.generations }, null, 2)); };
+document.getElementById("commit").onclick = async () => {
+  const host = rep().host, ids = [...staged];
+  const ok = await T.dialog.ask(`Request install of ${ids.length} staged item(s) on ${host} through the CI-gated deploy path?\n${ids.join(", ")}\nDisk headroom, consent, provenance and newest-wins lanes still apply.`, { title: "Commit & Switch", kind: "warning" });
+  if (!ok) return;
+  for (const id of ids) { const r = await tool("store.install.request", { host, item: id, consent: id === "home-manager", idempotency_key: key("i") }); toast(r.ok ? `install requested: ${id}` : `${id}: ${r.error.message}`); }
+  staged.clear(); render();
+};
+document.getElementById("node").onchange = (e) => { node = e.target.value; render(); };
+document.getElementById("q").oninput = render;
+document.getElementById("refresh").onclick = async () => { S = await invoke("refresh_now"); render(); };
+document.getElementById("pause").onclick = async () => { S = await invoke("set_paused", { paused: !S.paused }); render(); };
+document.querySelectorAll(".tab").forEach((b) => (b.onclick = () => { sec = b.dataset.sec; tab = b.dataset.tab; render(); }));
+document.getElementById("termMin").onclick = () => document.getElementById("term").classList.toggle("min");
+document.getElementById("termClear").onclick = () => (document.getElementById("out").innerHTML = "");
+
+const HELP = ["hosts                       list hosts and daemon status", "status [host]              catalog vs installed vs latest with stages", "item <id>                  one item in full", "fetch [id..]               force a registry check (fetch.now)", "prefetch <id..>            pre-pull newest builds (gated)", "install <id>               request install through the CI gate (asks first)", "events                     change feed since the last call", "logs                       daemon log tail", "health                     daemon self-health", "config                     effective + declared settings", "call <tool> <json>         any store.* tool", "clear"];
+document.getElementById("cmd").addEventListener("keydown", async (e) => {
+  if (e.key !== "Enter") return;
+  const line = e.target.value.trim(); e.target.value = ""; if (!line) return;
+  out("l-cmd", `${document.getElementById("prompt").textContent} ${line}`);
+  const [c, ...a] = line.split(/\s+/), host = rep() && rep().host;
+  if (c === "help") HELP.forEach((l) => out("l-mut", l));
+  else if (c === "clear") document.getElementById("out").innerHTML = "";
+  else if (c === "hosts") await tool("store.hosts.list", {});
+  else if (c === "status") await tool("store.host.status", { host: a[0] || host });
+  else if (c === "item") await tool("store.item.get", { host, item: a[0] });
+  else if (c === "fetch") await tool("store.fetch.now", { host, ...(a.length ? { items: a } : {}), idempotency_key: key("f") });
+  else if (c === "prefetch") await tool("store.download.prefetch", { host, items: a, idempotency_key: key("p") });
+  else if (c === "install") { if (await T.dialog.ask(`Request install of ${a[0]} on ${host} through the CI gate?`, { title: "Confirm install", kind: "warning" })) await tool("store.install.request", { host, item: a[0], consent: a[0] === "home-manager", idempotency_key: key("i") }); }
+  else if (c === "events") { const r = await tool("store.events.since", { cursor }); if (r.cursor !== undefined) cursor = r.cursor; }
+  else if (c === "logs") await tool("store.logs.tail", { host });
+  else if (c === "health") await tool("store.health", {});
+  else if (c === "config") await tool("store.config.get", { host });
+  else if (c === "call") { try { await tool(a[0], JSON.parse(a.slice(1).join(" ") || "{}")); } catch (err) { out("l-err", "bad json: " + err); } }
+  else out("l-err", `unknown command ${c} (try help)`);
+});
+
+T.event.listen("c3-state", (ev) => { S = ev.payload; if (!node && S.reports[0]) node = S.reports[0].host; render(); });
+invoke("get_state").then((s) => { S = s; if (S.reports[0]) node = S.reports[0].host; render(); out("l-mut", "c3-store ready. Type help."); });
+</script>
+</body>
+</html>

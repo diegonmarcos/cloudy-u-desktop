@@ -5,3 +5,5 @@ pub mod registry;
 pub mod docker;
 pub mod model;
 pub mod cycle;
+pub mod tray;
+pub mod notify;

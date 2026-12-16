@@ -24,6 +24,7 @@ on:
     paths:
       - 'eb_c3-store/src/Cargo.*'
       - 'eb_c3-store/src/crates/**'
+      - 'eb_c3-store/app/**'
       - '.github/workflows/c3-store.yml'
   workflow_dispatch:
 
@@ -101,9 +102,45 @@ jobs:
           name: c3-stored-${{ matrix.arch }}
           path: out/
           retention-days: 14
+  app:
+    # Phase 2: the desktop app (Tauri 2, tray, notifications). Linux bundles here; the same sources build for macOS/Windows later.
+    needs: test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev patchelf file
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: eb_c3-store/app/src-tauri
+      - name: tauri-cli
+        run: cargo install tauri-cli --version '^2' --locked
+      - name: deb bundle and raw binary
+        working-directory: eb_c3-store/app/src-tauri
+        run: |
+          cargo tauri build --bundles deb
+          mkdir -p ../../../out-app
+          cp target/release/c3-store-app ../../../out-app/c3-store-app-linux-amd64
+          cp target/release/bundle/deb/*.deb ../../../out-app/
+          ls -l ../../../out-app
+      - name: AppImage bundle (separate step: appimagetools fetch their runtime from the network)
+        working-directory: eb_c3-store/app/src-tauri
+        continue-on-error: true
+        run: |
+          NO_STRIP=1 cargo tauri build --bundles appimage
+          cp target/release/bundle/appimage/*.AppImage ../../../out-app/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: c3-store-app-linux
+          path: out-app/
+          retention-days: 14
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [build, mutants]
+    needs: [build, mutants, app]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -113,17 +150,28 @@ jobs:
         with:
           path: out
           merge-multiple: true
-      - name: publish release asset (tag = source tree id)
+      - name: publish releases (tag = source tree id, one for the daemon, one for the app)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          TREE=$(git rev-parse HEAD:eb_c3-store/src/crates)
-          TAG="c3-stored-$(printf '%s' "$TREE" | cut -c1-12)"
+          publish() {  # tag title notes files...
+            tag="$1"; title="$2"; notes="$3"; shift 3
+            if gh release view "$tag" >/dev/null 2>&1; then echo "release $tag exists - leaving it"; return 0; fi
+            gh release create "$tag" "$@" --target "$GITHUB_SHA" --title "$title" --notes "$notes"
+            echo "published $tag"
+          }
           cd out
-          for f in c3-stored-linux-amd64 c3-stored-linux-arm64; do sha256sum "$f" | sed "s#  .*#  $f#" > "$f.sha256"; done
+          for f in c3-stored-linux-amd64 c3-stored-linux-arm64 c3-store-app-linux-amd64 *.deb *.AppImage; do
+            [ -f "$f" ] && sha256sum "$f" | sed "s#  .*#  $f#" > "$f.sha256" || true
+          done
           cat ./*.sha256
-          if gh release view "$TAG" >/dev/null 2>&1; then echo "release $TAG exists - leaving it"; exit 0; fi
-          gh release create "$TAG" ./* --target "$GITHUB_SHA" --title "$TAG" \
-            --notes "c3-stored static binaries (ticket #2150), built from source tree $TREE by c3-store.yml"
-          echo "published $TAG"
+          cd ..
+          TREE=$(git rev-parse HEAD:eb_c3-store/src/crates)
+          publish "c3-stored-$(printf '%s' "$TREE" | cut -c1-12)" "c3-stored $(printf '%s' "$TREE" | cut -c1-12)" \
+            "c3-stored static binaries (ticket #2150), built from source tree $TREE by c3-store.yml" \
+            out/c3-stored-linux-amd64 out/c3-stored-linux-arm64 out/c3-stored-linux-amd64.sha256 out/c3-stored-linux-arm64.sha256
+          ATREE=$(git rev-parse HEAD:eb_c3-store/app)
+          publish "c3-store-app-$(printf '%s' "$ATREE" | cut -c1-12)" "c3-store app $(printf '%s' "$ATREE" | cut -c1-12)" \
+            "c3-store desktop app (Tauri 2, ticket #2150), built from source tree $ATREE by c3-store.yml" \
+            $(ls out/c3-store-app-linux-amd64* out/*.deb* out/*.AppImage* 2>/dev/null)
