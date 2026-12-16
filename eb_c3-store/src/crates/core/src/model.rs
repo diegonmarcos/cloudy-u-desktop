@@ -44,7 +44,15 @@ pub struct Config {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct CatalogItem { pub id: String, pub name: String, pub image: String, pub container: String }
+pub struct CatalogItem {
+    pub id: String,
+    pub name: String,
+    pub image: String,
+    pub container: String,
+    /// service directory the Ship workflow takes as input (reported so install.request can dispatch it)
+    #[serde(default)]
+    pub service: Option<String>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct HmCatalog { pub image: String, pub profile_link: String }
@@ -143,7 +151,14 @@ pub struct Report {
     pub health: Health,
     #[serde(default)]
     pub events: Vec<Event>,
+    #[serde(default)]
+    pub generations: Vec<Generation>,
+    #[serde(default)]
+    pub config: Option<Value>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Generation { pub n: u64, pub target: String, pub mtime: u64 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Event { pub ts: u64, pub item: String, pub from: Option<State>, pub to: State, pub detail: String }
@@ -188,7 +203,7 @@ mod tests {
     }
 
     fn rep(ts: u64, items: Vec<(&str, State)>) -> Report {
-        Report { schema: 1, host: "h".into(), arch: "x".into(), daemon_version: "0".into(), generated_at: ts, poll_interval_s: 1, cycle: 1, health: Health::default(), events: vec![],
+        Report { schema: 1, host: "h".into(), arch: "x".into(), daemon_version: "0".into(), generated_at: ts, poll_interval_s: 1, cycle: 1, health: Health::default(), events: vec![], generations: vec![], config: None,
             items: items.into_iter().map(|(i, s)| ItemReport { id: i.into(), name: i.into(), kind: "container".into(), image: None, state: s, running: Some("sha256:aaaaaaaaaaaaaaaa".into()), latest: None,
                 fetch: Stage::default(), download: DownloadStage::default(), install_ready: false, install_note: String::new(), verify_ok: None, extra: None }).collect() }
     }

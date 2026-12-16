@@ -17,6 +17,8 @@ pub trait Sys {
     fn free_bytes(&self, path: &str) -> Option<u64>;
     fn read_file(&self, path: &str) -> Option<String>;
     fn read_link(&self, path: &str) -> Option<String>;
+    /// (file name, link target, mtime) of every symlink in a directory
+    fn list_links(&self, dir: &str) -> Vec<(String, String, u64)>;
 }
 
 pub struct RealSys;
@@ -28,6 +30,19 @@ impl Sys for RealSys {
     }
     fn read_file(&self, path: &str) -> Option<String> { std::fs::read_to_string(path).ok() }
     fn read_link(&self, path: &str) -> Option<String> { std::fs::read_link(path).ok().map(|p| p.to_string_lossy().into_owned()) }
+    fn list_links(&self, dir: &str) -> Vec<(String, String, u64)> {
+        let mut v = vec![];
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if let (Ok(t), Ok(md)) = (std::fs::read_link(&p), std::fs::symlink_metadata(&p)) {
+                    let m = md.modified().ok().and_then(|m| m.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
+                    v.push((e.file_name().to_string_lossy().into_owned(), t.to_string_lossy().into_owned(), m));
+                }
+            }
+        }
+        v
+    }
 }
 
 /// `df -Pk` output -> available bytes.
@@ -205,7 +220,9 @@ impl<'a> Engine<'a> {
                     self.eval_release(&w.clone())
                 } else {
                     let c = cfg.items.iter().find(|i| &i.id == id).unwrap().clone();
-                    self.eval_image(&c.id, &c.name, "container", &c.image, RunningRef::Container(c.container.clone()), forced(id), &mut sink)
+                    let mut it = self.eval_image(&c.id, &c.name, "container", &c.image, RunningRef::Container(c.container.clone()), forced(id), &mut sink);
+                    it.extra = Some(serde_json::json!({"service": c.service, "container": c.container}));
+                    it
                 }
             };
             done.push(it);
@@ -213,6 +230,10 @@ impl<'a> Engine<'a> {
         }
         let mut r = build_report(cfg, sys, done, cycle, t0.elapsed().as_millis() as u64, vec![]);
         r.events = diff_events(prev, &r);
+        if let Some(hm) = &cfg.hm {
+            let dir = hm.profile_link.rsplit_once('/').map(|x| x.0).unwrap_or(".");
+            r.generations = generations(&sys.list_links(dir));
+        }
         r
     }
 }
@@ -220,7 +241,17 @@ impl<'a> Engine<'a> {
 pub fn build_report(cfg: &Config, sys: &dyn Sys, items: Vec<ItemReport>, cycle: u64, cycle_ms: u64, events: Vec<Event>) -> Report {
     Report { schema: 1, host: cfg.host.clone(), arch: cfg.arch.clone(), daemon_version: env!("CARGO_PKG_VERSION").into(), generated_at: sys.now(),
         poll_interval_s: cfg.poll_interval_s, cycle, items, events,
+        generations: vec![],
+        config: Some(serde_json::json!({"poll_interval_s": cfg.poll_interval_s, "command_poll_s": cfg.command_poll_s, "predownload": cfg.predownload, "max_download_mb": cfg.max_download_mb, "min_free_gb": cfg.min_free_gb, "items_declared": cfg.items.len()})),
         health: Health { rss_kb: None, uptime_s: 0, cycle_ms, requests: 0, etag_hits: 0, log_tail: vec![] } }
+}
+
+/// home-manager-N-link entries -> generations, newest (highest N) last 30 kept.
+pub fn generations(links: &[(String, String, u64)]) -> Vec<Generation> {
+    let mut g: Vec<Generation> = links.iter().filter_map(|(name, t, m)| Some(Generation { n: parse_generation(name)?, target: t.clone(), mtime: *m })).collect();
+    g.sort_by(|a, b| b.n.cmp(&a.n));
+    g.truncate(30);
+    g
 }
 
 pub enum RunningRef { Container(String), LocalImage(String) }
@@ -247,6 +278,7 @@ mod tests {
         fn free_bytes(&self, _: &str) -> Option<u64> { self.free }
         fn read_file(&self, p: &str) -> Option<String> { self.files.get(p).cloned() }
         fn read_link(&self, p: &str) -> Option<String> { self.files.get(p).cloned() }
+        fn list_links(&self, _: &str) -> Vec<(String, String, u64)> { vec![] }
     }
     struct FakeDocker { running: Option<String>, local_new: RefCell<bool>, pulls: RefCell<Vec<String>>, pull_ok: bool }
     impl Docker for FakeDocker {
@@ -393,6 +425,9 @@ mod tests {
         assert_eq!(parse_generation("/x/other-1-link"), None);
         assert_eq!(parse_df("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/vda 100 50 2048 50% /\n"), Some(2048 * 1024));
         assert_eq!(parse_df("x"), None);
+        let g = generations(&[("home-manager-3-link".into(), "/s/a".into(), 5), ("home-manager-10-link".into(), "/s/b".into(), 9), ("home-manager".into(), "/s/c".into(), 1), ("other-4-link".into(), "/s/d".into(), 1)]);
+        assert_eq!(g.iter().map(|x| x.n).collect::<Vec<_>>(), vec![10, 3]);
+        assert_eq!(g[0].target, "/s/b");
     }
 
     #[test]
