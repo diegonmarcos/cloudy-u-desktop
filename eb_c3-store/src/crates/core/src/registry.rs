@@ -112,7 +112,7 @@ impl<'a> Registry<'a> {
             h.push(("Authorization".to_string(), format!("Basic {}", b64_encode(format!("{}:{}", u, p).as_bytes()))));
         }
         let r = self.call("GET", &url, &h)?;
-        if r.status == 401 || r.status == 403 { return Err(format!("registry token endpoint refused ({}): private image and no declared token path ({} auths in docker config)", r.status, if h.is_empty() { "no" } else { "with" })); }
+        if r.status == 401 || r.status == 403 { return Err(format!("registry token endpoint refused ({}): private image or not published, and no declared token path ({} auths in docker config)", r.status, if h.is_empty() { "no" } else { "with" })); }
         if r.status != 200 { return Err(format!("token endpoint {}", r.status)); }
         let v: Value = serde_json::from_slice(&r.body).map_err(|e| format!("token json: {}", e))?;
         v.get("token").or_else(|| v.get("access_token")).and_then(Value::as_str).map(String::from).ok_or_else(|| "no token in response".to_string())
@@ -379,7 +379,7 @@ pub mod tests {
         let http = Fake { log: RefCell::new(vec![]), script: vec![("GET".into(), "ghcr.io/token".into(), resp(403, &[], "denied"))] };
         let mut reg = Registry::new(&http, HashMap::new());
         let e = reg.token_for(&ImageRef::parse("ghcr.io/o/a").unwrap(), r#"Bearer realm="https://ghcr.io/token",service="ghcr.io""#).unwrap_err();
-        assert!(e.contains("private image") && e.contains("no auths"), "{}", e);
+        assert!(e.contains("private image or not published") && e.contains("no auths"), "{}", e);
         let mut creds = HashMap::new();
         creds.insert("ghcr.io".to_string(), ("u".to_string(), "p".to_string()));
         let mut reg2 = Registry::new(&http, creds);
