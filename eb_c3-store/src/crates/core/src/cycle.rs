@@ -105,7 +105,7 @@ impl<'a> Engine<'a> {
     fn finish(&self, mut it: ItemReport, fetch_ok: bool, local_has_latest: bool) -> ItemReport {
         it.state = classify(&ClassifyIn { fetch_ok, running: it.running.as_deref(), latest: it.latest.as_deref(), downloading: it.download.state == "running", local_has_latest });
         it.verify_ok = match (&it.running, &it.latest, fetch_ok) { (Some(r), Some(l), true) => Some(r == l), _ => None };
-        it.install_ready = matches!(it.state, State::Behind | State::Ready);
+        it.install_ready = matches!(it.state, State::Behind | State::Ready) && it.kind != "release";
         it
     }
 
@@ -151,6 +151,7 @@ impl<'a> Engine<'a> {
                         let mut last: Option<Instant> = None;
                         it.download.state = "running".into();
                         it.download.bytes_total = size.unwrap_or(0);
+                        it.state = State::Downloading;
                         prog(&it);
                         let started = Instant::now();
                         let res = self.docker.pull(&img.name(), &latest, auth, &mut |l| {
@@ -158,6 +159,7 @@ impl<'a> Engine<'a> {
                             if should_emit(last.map(|l| l.elapsed()), Duration::from_secs(5)) {
                                 last = Some(Instant::now());
                                 let mut p = it.clone();
+                                p.state = State::Downloading;
                                 let (c, t) = pp.bytes();
                                 p.download.bytes_done = c; p.download.bytes_total = t.max(p.download.bytes_total); p.download.percent = pp.percent();
                                 prog(&p);
@@ -173,6 +175,7 @@ impl<'a> Engine<'a> {
                                 local = matches!(self.docker.image_repo_digests(&by_digest), Ok(Some(_)));
                                 it.download.state = if local { "done".into() } else { "failed".into() };
                                 it.download.percent = if local { 100 } else { pp.percent() };
+                                if local { it.download.bytes_done = it.download.bytes_total; }
                                 if !local { it.download.detail = Some("pull finished but the digest is not present locally".into()); }
                             }
                             (Err(e), _) | (_, Some(e)) => { it.download.state = "failed".into(); it.download.detail = Some(e); }
@@ -379,6 +382,36 @@ mod tests {
         assert_eq!(it.state, State::Ready);
         assert_eq!((it.download.state.as_str(), it.download.percent), ("done", 100));
         assert!(it.install_ready);
+    }
+
+    #[test]
+    fn progress_snapshots_say_downloading_and_done_counts_all_bytes() {
+        let http = net(NEW);
+        let dk = FakeDocker { running: Some(OLD.into()), local_new: RefCell::new(false), pulls: RefCell::new(vec![]), pull_ok: true };
+        let sys = FakeSys { free: Some(50 * GB), files: HashMap::new() };
+        let mut cache = MemCache::default();
+        let c = cfg(true);
+        let mut seen: Vec<(State, String)> = vec![];
+        let it = {
+            let mut e = Engine { cfg: &c, http: &http, docker: &dk, sys: &sys, cache: &mut cache, rate: RateGuard::default(), creds: HashMap::new() };
+            e.eval_image("a", "a", "container", "ghcr.io/o/a:latest", RunningRef::Container("a".into()), false, &mut |p| seen.push((p.state, p.download.state.clone())))
+        };
+        assert_eq!(seen, vec![(State::Downloading, "running".to_string())]);
+        assert_eq!((it.download.bytes_done, it.download.bytes_total), (1048577, 1048577));
+    }
+
+    #[test]
+    fn release_items_are_never_install_ready() {
+        let body = r#"[{"tag_name":"p-2","published_at":"2026-02-01T00:00:00Z"}]"#;
+        let http = Fake { log: RefCell::new(vec![]), script: vec![("GET".into(), "/releases".into(), resp(200, &[], body))] };
+        let dk = FakeDocker { running: None, local_new: RefCell::new(false), pulls: RefCell::new(vec![]), pull_ok: true };
+        let sys = FakeSys { free: None, files: HashMap::new() };
+        let mut cache = MemCache::default();
+        let c = cfg(false);
+        let mut e = Engine { cfg: &c, http: &http, docker: &dk, sys: &sys, cache: &mut cache, rate: RateGuard::default(), creds: HashMap::new() };
+        let w = ReleaseWatch { id: "r".into(), name: "r".into(), repo: "o/r".into(), tag_prefix: "p-".into(), running_file: None, running_tag: Some("p-1".into()) };
+        let it = e.eval_release(&w);
+        assert_eq!((it.state, it.install_ready), (State::Behind, false));
     }
 
     #[test]
