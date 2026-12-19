@@ -20,7 +20,34 @@ permissions:
   contents: write
 
 jobs:
+  # #2208 P1c: cargo clippy and cargo fmt --check on the pinned toolchain, against the shrink-only baseline
+  # 1_cicd/src/scripts/lint/rust-baseline.json, before anything is tested or built. `test` needs it, so every job here is gated.
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: eb_c3-store/src
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.97.0
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: eb_c3-store/src
+      - name: clippy and rustfmt against the shrink-only baseline
+        working-directory: .
+        run: |
+          set -eu
+          ( cd eb_c3-store/src && cargo clippy --workspace --locked --message-format=json > "$RUNNER_TEMP/clippy.json" 2>/dev/null ) || true
+          ( cd eb_c3-store/src && cargo fmt --check > "$RUNNER_TEMP/fmt.txt" 2>&1 ) || true
+          python3 1_cicd/src/scripts/lint/cloud-android-lint-coverage-guard.py rust --clippy "$RUNNER_TEMP/clippy.json" --fmt "$RUNNER_TEMP/fmt.txt" --baseline 1_cicd/src/scripts/lint/rust-baseline.json --data 1_cicd/src/scripts/lint/lint-fleet.json
   test:
+    needs: lint
     runs-on: ubuntu-latest
     defaults:
       run:
