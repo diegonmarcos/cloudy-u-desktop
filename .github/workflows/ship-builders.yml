@@ -63,7 +63,30 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # #2208 P1c: the builder Dockerfiles are linted (hadolint, pinned, shrink-only baseline 1_cicd/src/scripts/lint/hadolint-baseline.json)
+  # before any image is built. `matrix` (the root of every build job here) needs it; it never continues on error; 8 minutes is the cap.
+  lint:
+    name: "Pre-build lint (hadolint): the builder Dockerfiles"
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Install hadolint (pinned, sha256 verified)
+        run: |
+          set -eu
+          curl -fsSL --retry 3 --retry-all-errors -o "$RUNNER_TEMP/hadolint" https://github.com/hadolint/hadolint/releases/download/v2.12.0/hadolint-Linux-x86_64
+          echo "56de6d5e5ec427e17b74fa48d51271c7fc0d61244bf5c90e828aab8362d55010  $RUNNER_TEMP/hadolint" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/hadolint"
+      - name: hadolint over cb_containers-builders/dist/Dockerfile.*, against the shrink-only baseline
+        run: |
+          set -eu
+          "$RUNNER_TEMP/hadolint" -f json cb_containers-builders/dist/Dockerfile.* > "$RUNNER_TEMP/hadolint.json" || true
+          python3 1_cicd/src/scripts/lint/cloud-android-lint-coverage-guard.py hadolint --findings "$RUNNER_TEMP/hadolint.json" --baseline 1_cicd/src/scripts/lint/hadolint-baseline.json --data 1_cicd/src/scripts/lint/lint-fleet.json
+
   matrix:
+    needs: lint
     name: "Resolve variants"
     runs-on: ubuntu-latest
     outputs:
