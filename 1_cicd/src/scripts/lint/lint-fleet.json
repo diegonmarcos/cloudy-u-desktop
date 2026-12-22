@@ -40,12 +40,11 @@
  ],
  "lint_pending": {
   "cloudy-u-desktop": [
-   "ship-cloud-terminal.yml::build",
-   "ship-my-konsole-iso.yml::build-slim-iso"
+   "ship-cloud-terminal.yml::build"
   ]
  },
  "lint_pending_ceiling": {
-  "cloudy-u-desktop": 2
+  "cloudy-u-desktop": 1
  },
  "not_build_workflow_re": "(^|[-_.])(test|tests|mutation|guard|probe|proof|shots|emulator|replay|parity|walk|repro|verify|audit|lint|check|refresh|sweep)([-_.]|$)",
  "rollout": {
