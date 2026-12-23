@@ -10,17 +10,22 @@ ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 S="$ROOT/_dotfiles/apps/src/claude/settings.json"
 fail=0
 check() { if [ "$2" != "$3" ]; then echo "FAIL $1: got '$2' want '$3'"; fail=1; fi; }
+# The gate is found by name, never by position: other hooks (ai-usage) share the event. Exactly one per event.
+gate() { q "[dict(h, matcher=e.get('matcher')) for e in d['hooks']['$1'] for h in e['hooks'] if 'jev-gate' in h['command']]$2"; }
 q() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(eval(sys.argv[2], {"d": d}))' "$S" "$1"; }
 
-check "PermissionRequest matcher" "$(q 'd["hooks"]["PermissionRequest"][0]["matcher"]')" "Bash|Edit|Write"
 check "jev events present beside the c3 guards" "$(q 'sorted(set(d["hooks"]) & {"PermissionRequest","UserPromptSubmit"})')" "['PermissionRequest', 'UserPromptSubmit']"
 check "gate matcher tools (Bash/Edit/Write) are not denied" "$(q '[t for t in d["permissions"]["deny"] if t.split("(")[0] in ("Bash","Edit","Write")]')" "[]"
 for ev in PermissionRequest UserPromptSubmit; do
-  cmd="$(q "d['hooks']['$ev'][0]['hooks'][0]['command']")"
+  n="$(gate "$ev" '.__len__()')"
+  check "$ev has exactly one jev-gate hook" "$n" "1"
+  [ "$n" = 1 ] || continue
+  [ "$ev" != PermissionRequest ] || check "PermissionRequest matcher" "$(gate "$ev" '[0]["matcher"]')" "Bash|Edit|Write"
+  cmd="$(gate "$ev" '[0]["command"]')"
   case "$cmd" in *"exec jev-gate claude") ;; *) echo "FAIL $ev command is not 'jev-gate claude': $cmd"; fail=1 ;; esac
   out="$(PATH=/usr/bin:/bin sh -c "$cmd" </dev/null 2>&1)"; rc=$?
   check "$ev without jev-gate: no output, exit 0" "$out|$rc" "|0"
-  tmo="$(q "d['hooks']['$ev'][0]['hooks'][0]['timeout']")"
+  tmo="$(gate "$ev" '[0]["timeout"]')"
   [ "$tmo" -ge 12 ] || { echo "FAIL $ev timeout $tmo below the gate's own 6 s call + margin"; fail=1; }
   # with a stub gate on PATH the command really runs it
   mkdir -p "$(dirname "$0")/.stub" && printf '#!/bin/sh\necho ran-$1\n' > "$(dirname "$0")/.stub/jev-gate" && chmod +x "$(dirname "$0")/.stub/jev-gate"
