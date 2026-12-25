@@ -8,7 +8,7 @@
 
 ### Login
 - **User:** `diego` or `guest`
-- **Password:** `1234567890`
+- **Password:** see hashed-password file /etc/user-secrets
 - **Touchscreen:** Virtual keyboard available at SDDM login
 
 ### Sessions Available (SDDM)

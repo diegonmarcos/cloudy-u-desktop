@@ -154,7 +154,7 @@ draw_header() {
     printf "║${NC}${BOLD}              KINOITE BIFROST BUILD SYSTEM                 ${CYAN}║\n"
     printf "║${NC}${DIM}        QubesOS-style isolation for 8GB RAM                ${CYAN}║\n"
     printf "╠════════════════════════════════════════════════════════════╣\n"
-    printf "║${NC}  ${GREEN}User:${NC} user  ${GREEN}Pass:${NC} 1234567890  ${GREEN}Disk:${NC} $TARGET_DISK         ${CYAN}║\n"
+    printf "║${NC}  ${GREEN}User:${NC} user  ${GREEN}Pass:${NC} (hash file)  ${GREEN}Disk:${NC} $TARGET_DISK         ${CYAN}║\n"
     printf "╚════════════════════════════════════════════════════════════╝${NC}\n"
     printf "\n"
 }
@@ -239,7 +239,7 @@ mount_vm_home() {
     fi
 
     log "Mounting VM home to $mount_point..."
-    echo "1234567890" | sshfs -o password_stdin,StrictHostKeyChecking=no,UserKnownHostsFile=/dev/null,uid=$(id -u),gid=$(id -g) "user@${vm_ip}:/var/home/user" "$mount_point"
+    cat "${SSH_PASSWORD_FILE:?}" | sshfs -o password_stdin,StrictHostKeyChecking=no,UserKnownHostsFile=/dev/null,uid=$(id -u),gid=$(id -g) "user@${vm_ip}:/var/home/user" "$mount_point"
 
     if [ $? -eq 0 ] && mountpoint -q "$mount_point" 2>/dev/null; then
         log "Mounted successfully!"
@@ -276,7 +276,7 @@ build_container() {
 FROM quay.io/fedora/fedora-kinoite:41
 
 RUN useradd -m -G wheel user && \
-    echo "user:1234567890" | chpasswd
+    echo "user:$(cat /etc/user-secrets/user.passwd.hash)" | chpasswd -e
 
 RUN sed -i 's/^#*PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config && \
     sed -i 's/^#*PermitRootLogin.*/PermitRootLogin no/' /etc/ssh/sshd_config && \
@@ -362,7 +362,7 @@ RUN flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flath
     org.mozilla.firefox org.gnome.Calculator org.gnome.TextEditor com.visualstudio.code || true
 
 RUN useradd -m -G wheel user && \
-    echo "user:1234567890" | chpasswd && \
+    echo "user:$(cat /etc/user-secrets/user.passwd.hash)" | chpasswd -e && \
     echo "%wheel ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/wheel-nopasswd && \
     chmod 440 /etc/sudoers.d/wheel-nopasswd
 
@@ -1113,7 +1113,7 @@ create_vm() {
 
             if [ -n "$vm_ip" ]; then
                 log "VM IP: $vm_ip"
-                log "SSH: ssh user@$vm_ip (password: 1234567890)"
+                log "SSH: ssh user@$vm_ip (password: your own)"
             fi
         fi
     else

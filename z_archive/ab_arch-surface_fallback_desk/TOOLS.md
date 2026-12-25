@@ -25,7 +25,7 @@
 ## User Credentials
 
 - **Username:** diego
-- **Password:** 1234567890
+- **Password:** see hashed-password file /etc/user-secrets
 - **Shell:** /bin/bash
 - **Auto-login:** Yes (tty1)
 - **Auto-startx:** Yes (openbox)

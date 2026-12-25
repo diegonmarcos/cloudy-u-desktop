@@ -252,7 +252,7 @@ swapDevices = [];
 │  └── VTOYEFI/.vault/vault.key      → Tomb keyfile (optional)               │
 │                                                                             │
 │  LUKS Keyslots:                                                            │
-│  ├── Slot 0: Password (1234567890) - CHANGE AFTER SETUP                    │
+│  ├── Slot 0: Password (set at install) - CHANGE AFTER SETUP                    │
 │  └── Slot 1: USB keyfile                                                    │
 │                                                                             │
 │  Boot Unlock Flow:                                                          │

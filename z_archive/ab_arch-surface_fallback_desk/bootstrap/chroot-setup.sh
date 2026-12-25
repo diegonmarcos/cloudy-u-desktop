@@ -36,8 +36,8 @@ pacman -S --noconfirm --needed \
 
 echo "[+] Creating user diego..."
 useradd -m -G wheel,video,input -s /bin/bash diego || true
-echo "diego:1234567890" | chpasswd
-echo "root:1234567890" | chpasswd
+echo "diego:$(cat /etc/user-secrets/diego.passwd.hash)" | chpasswd -e
+echo "root:$(cat /etc/user-secrets/root.passwd.hash)" | chpasswd -e
 
 echo "[+] Enabling passwordless sudo..."
 echo "%wheel ALL=(ALL:ALL) NOPASSWD: ALL" >> /etc/sudoers

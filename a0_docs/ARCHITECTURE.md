@@ -289,9 +289,9 @@
 
 | Component | Value | Notes |
 |-----------|-------|-------|
-| LUKS Password | `1234567890` | **CHANGE AFTER SETUP** |
+| LUKS Password | not recorded here (set at install) | **CHANGE AFTER SETUP** |
 | User | `user` | UID 1000 |
-| User Password | `1234567890` | **CHANGE AFTER SETUP** |
+| User Password | not recorded here (hashed-password file `/etc/user-secrets/<user>.passwd.hash`) | **CHANGE AFTER SETUP** |
 | Sudo | `NOPASSWD: ALL` | For wheel group |
 | SSH | Password auth enabled | Port 22 open |
 

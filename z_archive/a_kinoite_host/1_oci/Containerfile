@@ -2,7 +2,7 @@ FROM quay.io/fedora/fedora-kinoite:41
 
 # Create user with password
 RUN useradd -m -G wheel user && \
-    echo "user:1234567890" | chpasswd
+    echo "user:$(cat /etc/user-secrets/user.passwd.hash)" | chpasswd -e
 
 # Enable SSH password authentication
 RUN sed -i 's/^#*PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config && \

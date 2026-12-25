@@ -264,8 +264,8 @@ cmd_install() {
     if ! id diego &>/dev/null; then
         log_info "Creating user diego..."
         $SUDO useradd -m -G wheel,video,input -s /usr/bin/fish diego
-        echo "diego:1234567890" | $SUDO chpasswd
-        log_ok "User diego created (password: 1234567890)"
+        echo "diego:$(cat /etc/user-secrets/diego.passwd.hash)" | $SUDO chpasswd -e
+        log_ok "User diego created (password from the hashed-password file)"
     fi
 
     # Passwordless sudo

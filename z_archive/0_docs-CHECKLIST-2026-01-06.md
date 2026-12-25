@@ -96,7 +96,7 @@ nvme0n1p5   118G   ext4        / (Kubuntu)    ← RECLAIM THIS
 - [ ] Chroot and configure:
       ```bash
       arch-chroot /mnt
-      # Set root password: 1234567890
+      # Set root password: see hashed-password file /etc/user-secrets
       # Create user with sudo
       ```
 - [ ] Add linux-surface repo to /etc/pacman.conf:

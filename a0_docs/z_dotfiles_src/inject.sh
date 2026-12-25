@@ -165,7 +165,7 @@ configure_users() {
         local uid=$(get_json ".users.$user.uid")
         local gid=$(get_json ".users.$user.gid")
         local shell=$(get_json ".users.$user.shell")
-        local password=$(get_json ".users.$user.password")
+        local password_hash_file=$(get_json ".users.$user.password_hash_file")
         local sudo=$(get_json ".users.$user.sudo")
         local sudo_nopasswd=$(get_json ".users.$user.sudo_nopasswd // false")
         local groups=$(jq -r ".users.$user.groups | join(\",\")" "$CONFIG_FILE")
@@ -178,10 +178,12 @@ configure_users() {
             log_warn "User $user already exists"
         fi
 
-        # Set password
-        if [ -n "$password" ] && [ "$password" != "null" ]; then
-            run_cmd bash -c "echo '$user:$password' | chpasswd"
+        # Set password from its hashed-password file (mkpasswd output, root only); no value lives in this repo
+        if [ -r "$password_hash_file" ]; then
+            run_cmd bash -c "printf '%s:%s\\n' '$user' \"\$(cat '$password_hash_file')\" | chpasswd -e"
             log_success "Set password for $user"
+        else
+            log_warn "No hashed-password file for $user: password left unchanged"
         fi
 
         # Add to groups

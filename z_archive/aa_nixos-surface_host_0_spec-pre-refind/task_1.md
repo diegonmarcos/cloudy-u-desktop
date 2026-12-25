@@ -146,7 +146,7 @@ If NixOS still broken after rebuild:
 
 **4. VM Testing Verified**
 - Created VM in virt-manager with UEFI (no Secure Boot)
-- SDDM login works: `diego` / `1234567890`
+- SDDM login works: `diego` / the hashed-password file
 - KDE Plasma 6 desktop loads correctly
 - All applications accessible
 

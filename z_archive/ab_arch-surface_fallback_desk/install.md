@@ -111,7 +111,7 @@ sudo mount /dev/nvme0n1p5 /mnt/kubuntu
 ```bash
 # From another machine:
 ssh diego@<arch-ip>
-# Password: 1234567890
+# Password: see hashed-password file /etc/user-secrets
 ```
 
 ---

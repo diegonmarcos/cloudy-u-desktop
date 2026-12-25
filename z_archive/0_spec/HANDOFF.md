@@ -259,7 +259,7 @@ Create users in BOTH @kde and @light subvolumes:
 # ANON user - NO host sudo, but can run containers
 # ═══════════════════════════════════════════════════════════════════════════
 useradd -m -u 1000 -s /bin/bash anon
-echo "anon:1234567890" | chpasswd
+echo "anon:$(cat /etc/user-secrets/anon.passwd.hash)" | chpasswd -e
 usermod -aG podman anon  # Can run rootless containers
 # NOT in wheel group - cannot sudo on host
 
@@ -267,7 +267,7 @@ usermod -aG podman anon  # Can run rootless containers
 # AUTH user (diego) - full sudo + containers
 # ═══════════════════════════════════════════════════════════════════════════
 useradd -m -u 1000 -G wheel -s /bin/bash diego
-echo "diego:1234567890" | chpasswd
+echo "diego:$(cat /etc/user-secrets/diego.passwd.hash)" | chpasswd -e
 usermod -aG podman diego
 echo "diego ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/diego
 chmod 440 /etc/sudoers.d/diego

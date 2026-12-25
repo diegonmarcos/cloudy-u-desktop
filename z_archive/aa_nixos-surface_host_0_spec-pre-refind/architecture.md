@@ -896,7 +896,7 @@ Secure Boot causes "Access Denied" on boot.
 - ✅ ISO builds successfully (~4.4GB)
 - ✅ Uses cached kernel (no recompilation needed after initial build)
 - ✅ Boots in VM with UEFI (OVMF_CODE_4M.fd)
-- ✅ SDDM login works with `diego` / `1234567890`
+- ✅ SDDM login works with `diego` / the hashed-password file
 - ✅ KDE Plasma 6 desktop loads correctly
 - ✅ All applications accessible (Dolphin, Web, Waydroid, etc.)
 - ✅ TTY login works (Ctrl+Alt+F2)

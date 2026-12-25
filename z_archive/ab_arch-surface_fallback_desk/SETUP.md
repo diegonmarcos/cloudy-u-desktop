@@ -88,12 +88,12 @@ echo "arch-surface" > /etc/hostname
 
 # Root password
 passwd
-# Set: 1234567890
+# Set: your own, never recorded
 
 # Create user
 useradd -m -G wheel -s /bin/bash user
 passwd user
-# Set: 1234567890
+# Set: your own, never recorded
 
 # Sudo without password
 echo "%wheel ALL=(ALL:ALL) NOPASSWD: ALL" >> /etc/sudoers

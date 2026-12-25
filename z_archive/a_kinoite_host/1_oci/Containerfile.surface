@@ -190,12 +190,12 @@ RUN getent group tty || groupadd -g 5 tty; \
 
 # Create anon user (NO sudo, can run podman rootless)
 RUN useradd -m -u 1000 -s /bin/bash anon && \
-    echo "anon:1234567890" | chpasswd
+    echo "anon:$(cat /etc/user-secrets/anon.passwd.hash)" | chpasswd -e
 
 # Create diego user (full sudo, containers)
 # Note: In actual deployment, UID conflict resolved by different /etc mounts
 RUN useradd -m -u 1001 -G wheel -s /bin/bash diego && \
-    echo "diego:1234567890" | chpasswd && \
+    echo "diego:$(cat /etc/user-secrets/diego.passwd.hash)" | chpasswd -e && \
     echo "diego ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/diego && \
     chmod 440 /etc/sudoers.d/diego
 
