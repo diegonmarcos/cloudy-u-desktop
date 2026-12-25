@@ -1,8 +1,0 @@
-{
- "_doc": "#2208 P1c: shrink-only Rust lint baseline for eb_c3-store/src (rustc/clippy 1.97.0, the toolchain the lint job pins): cargo clippy lints and cargo fmt --check hunks. A count above its baseline is new (red); a count above the findings is stale (red: lower it).",
- "clippy|clippy::manual_checked_ops": 1,
- "clippy|clippy::needless_borrows_for_generic_args": 1,
- "clippy|clippy::too_many_arguments": 1,
- "clippy|clippy::unnecessary_sort_by": 1,
- "fmt|diff-hunks": 219
-}
